@@ -28,6 +28,7 @@ bench/build.sh gpu -DLEV_WARPS_PER_BLOCK=4             # the GPU race
 - On the RTX 2000E Ada, one warp is the fastest. Four warps take 12 % more.
 - The default follows two of the three GPUs.
 - These are paired measurements in one process (300 rounds), not race results.
+- The table is from the program before the text of a pair went to shared memory. That change lowers each time.
 
 ## Unroll count of the tick loop on a GPU
 

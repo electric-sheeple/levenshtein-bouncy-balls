@@ -30,12 +30,12 @@ Bold marks the smallest time in a column. The control does not count.
 | CPU race | Core i9-10980XE | `letters` | alpaka | 266.8 | 266.8 |
 | CPU race | Cortex-X925 | `words` | alpaka | 259.6 | 259.6 |
 | CPU race | Cortex-X925 | `letters` | alpaka | 317.9 | 317.9 |
-| GPU race | GB10 | `words` | alpaka | 45.2 | 45.2 |
-| GPU race | GB10 | `letters` | alpaka | 44.9 | 44.9 |
-| GPU race | TITAN RTX | `words` | SandSnip3r | 66.1 | 72.5 |
-| GPU race | TITAN RTX | `letters` | SandSnip3r | 65.0 | 72.0 |
-| GPU race | RTX 2000E Ada | `words` | alpaka | 74.3 | 74.3 |
-| GPU race | RTX 2000E Ada | `letters` | alpaka | 74.3 | 74.3 |
+| GPU race | GB10 | `words` | alpaka | 44.4 | 44.4 |
+| GPU race | GB10 | `letters` | alpaka | 44.4 | 44.4 |
+| GPU race | TITAN RTX | `words` | alpaka | 65.6 | 65.6 |
+| GPU race | TITAN RTX | `letters` | alpaka | 65.0 | 65.0 |
+| GPU race | RTX 2000E Ada | `words` | alpaka | 68.2 | 68.2 |
+| GPU race | RTX 2000E Ada | `letters` | alpaka | 68.1 | 68.1 |
 
 ## CPU race, 1 thread
 
@@ -75,29 +75,29 @@ Bold marks the smallest time in a column. The control does not count.
 
 | Entry | GB10 | TITAN RTX | RTX 2000E Ada |
 | --- | ---: | ---: | ---: |
-| [alpaka](../levenshtein.cpp) | **45.2** | 72.5 | **74.3** |
-| [alpaka control](../levenshtein.cpp) | 45.2 | 72.7 | 74.3 |
-| [SandSnip3r](https://gist.github.com/SandSnip3r/e2f3ba0a808623b376e4752d95f570af/948186dbcb12ef287ee56af678b3cc6cd3ad4813) | 48.7 | **66.1** | 80.4 |
-| [StringZilla warp](https://github.com/ashvardanian/StringZilla/blob/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla/levenshtein/simt.cuh) | 163.6 | — | 164.9 |
-| [SeqBlaze](https://github.com/astding/seqblaze/blob/9da79632109bf28d515e9849141d25cbd3516cb6/crates/seqblaze-cuda/kernels/levenshtein.cuh) | 227.7 | 306.5 | 272.0 |
-| [karims](https://github.com/karims/editdist-bench/blob/a785d0744539d4f7227a158a2602ae84fdb9b7bd/csrc/gpu_myers.cuh) | 571.0 | 660.0 | 591.6 |
-| [eliancode packed](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu.cu) | 201.0 | 247.7 | 213.8 |
-| [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 184.6 | 240.0 | 216.6 |
-| [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,039.2 | 2,294.0 | 1,965.8 |
+| [alpaka](../levenshtein.cpp) | **44.4** | **65.6** | **68.2** |
+| [alpaka control](../levenshtein.cpp) | 44.5 | 65.5 | 68.3 |
+| [SandSnip3r](https://gist.github.com/SandSnip3r/e2f3ba0a808623b376e4752d95f570af/948186dbcb12ef287ee56af678b3cc6cd3ad4813) | 49.2 | 66.5 | 79.8 |
+| [StringZilla warp](https://github.com/ashvardanian/StringZilla/blob/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla/levenshtein/simt.cuh) | 162.8 | — | 164.4 |
+| [SeqBlaze](https://github.com/astding/seqblaze/blob/9da79632109bf28d515e9849141d25cbd3516cb6/crates/seqblaze-cuda/kernels/levenshtein.cuh) | 227.2 | 311.3 | 272.8 |
+| [karims](https://github.com/karims/editdist-bench/blob/a785d0744539d4f7227a158a2602ae84fdb9b7bd/csrc/gpu_myers.cuh) | 571.1 | 662.7 | 588.8 |
+| [eliancode packed](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu.cu) | 201.1 | 247.9 | 212.5 |
+| [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 184.5 | 240.6 | 215.7 |
+| [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,014.3 | 2,407.1 | 1,956.7 |
 
 ### `letters`
 
 | Entry | GB10 | TITAN RTX | RTX 2000E Ada |
 | --- | ---: | ---: | ---: |
-| [alpaka](../levenshtein.cpp) | **44.9** | 72.0 | **74.3** |
-| [alpaka control](../levenshtein.cpp) | 45.0 | 72.0 | 74.3 |
-| [SandSnip3r](https://gist.github.com/SandSnip3r/e2f3ba0a808623b376e4752d95f570af/948186dbcb12ef287ee56af678b3cc6cd3ad4813) | 48.6 | **65.0** | 79.8 |
-| [StringZilla warp](https://github.com/ashvardanian/StringZilla/blob/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla/levenshtein/simt.cuh) | 163.6 | — | 165.3 |
-| [SeqBlaze](https://github.com/astding/seqblaze/blob/9da79632109bf28d515e9849141d25cbd3516cb6/crates/seqblaze-cuda/kernels/levenshtein.cuh) | 227.6 | 316.5 | 271.7 |
-| [karims](https://github.com/karims/editdist-bench/blob/a785d0744539d4f7227a158a2602ae84fdb9b7bd/csrc/gpu_myers.cuh) | 571.2 | 660.5 | 592.0 |
-| [eliancode packed](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu.cu) | 201.0 | 247.9 | 214.0 |
-| [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 193.1 | 249.0 | 224.7 |
-| [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,036.2 | 2,289.3 | 1,962.0 |
+| [alpaka](../levenshtein.cpp) | **44.4** | **65.0** | **68.1** |
+| [alpaka control](../levenshtein.cpp) | 44.3 | 64.9 | 68.1 |
+| [SandSnip3r](https://gist.github.com/SandSnip3r/e2f3ba0a808623b376e4752d95f570af/948186dbcb12ef287ee56af678b3cc6cd3ad4813) | 48.9 | 65.2 | 79.5 |
+| [StringZilla warp](https://github.com/ashvardanian/StringZilla/blob/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla/levenshtein/simt.cuh) | 162.8 | — | 164.2 |
+| [SeqBlaze](https://github.com/astding/seqblaze/blob/9da79632109bf28d515e9849141d25cbd3516cb6/crates/seqblaze-cuda/kernels/levenshtein.cuh) | 226.1 | 315.1 | 270.9 |
+| [karims](https://github.com/karims/editdist-bench/blob/a785d0744539d4f7227a158a2602ae84fdb9b7bd/csrc/gpu_myers.cuh) | 571.2 | 660.5 | 589.2 |
+| [eliancode packed](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu.cu) | 201.1 | 247.9 | 212.8 |
+| [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 192.9 | 249.4 | 223.7 |
+| [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,011.0 | 2,403.3 | 1,955.9 |
 
 ## Run medians
 
@@ -150,39 +150,39 @@ Each cell is the median of the 51 timed passes of one run.
 
 | Entry | `words` 1 | `words` 2 | `words` 3 | `letters` 1 | `letters` 2 | `letters` 3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| alpaka | 45.5 | 45.2 | 45.0 | 45.2 | 44.9 | 44.7 |
-| alpaka control | 45.3 | 45.2 | 44.8 | 45.1 | 45.0 | 44.8 |
-| SandSnip3r | 48.9 | 48.7 | 48.7 | 48.6 | 48.6 | 48.7 |
-| StringZilla warp | 163.7 | 163.4 | 163.6 | 163.5 | 163.7 | 163.6 |
-| SeqBlaze | 229.1 | 225.4 | 227.7 | 227.5 | 227.6 | 230.9 |
-| karims | 571.0 | 571.0 | 571.1 | 571.1 | 571.2 | 571.2 |
-| eliancode packed | 200.9 | 201.0 | 201.0 | 201.1 | 200.9 | 201.0 |
-| eliancode striped | 184.7 | 184.6 | 184.6 | 193.1 | 193.1 | 193.0 |
-| jacobgeisen | 2,040.6 | 2,039.2 | 2,039.1 | 2,035.3 | 2,036.2 | 2,036.7 |
+| alpaka | 44.5 | 44.4 | 44.4 | 44.4 | 44.5 | 44.3 |
+| alpaka control | 44.7 | 44.5 | 44.5 | 44.5 | 44.3 | 44.3 |
+| SandSnip3r | 49.2 | 49.2 | 49.0 | 48.9 | 48.9 | 48.8 |
+| StringZilla warp | 162.9 | 162.7 | 162.8 | 162.8 | 162.8 | 162.6 |
+| SeqBlaze | 227.2 | 226.7 | 228.0 | 225.4 | 226.8 | 226.1 |
+| karims | 571.1 | 571.0 | 571.1 | 571.1 | 571.2 | 571.2 |
+| eliancode packed | 201.1 | 201.0 | 201.1 | 201.1 | 201.1 | 201.1 |
+| eliancode striped | 184.8 | 184.5 | 184.4 | 192.9 | 192.9 | 192.8 |
+| jacobgeisen | 2,014.3 | 2,014.6 | 2,014.2 | 2,011.3 | 2,011.0 | 2,010.9 |
 
 ### `results/gpu-titan-rtx.tsv`
 
 | Entry | `words` 1 | `words` 2 | `words` 3 | `letters` 1 | `letters` 2 | `letters` 3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| alpaka | 73.2 | 72.5 | 71.7 | 71.9 | 72.2 | 72.0 |
-| alpaka control | 73.3 | 72.7 | 71.9 | 71.9 | 72.0 | 72.1 |
-| SandSnip3r | 66.5 | 66.1 | 65.9 | 65.0 | 65.0 | 65.3 |
-| SeqBlaze | 300.6 | 310.7 | 306.5 | 314.7 | 323.4 | 316.5 |
-| karims | 659.9 | 660.4 | 660.0 | 660.5 | 660.4 | 664.2 |
-| eliancode packed | 247.7 | 247.2 | 248.0 | 247.6 | 248.1 | 247.9 |
-| eliancode striped | 240.0 | 239.5 | 240.0 | 249.0 | 248.9 | 249.8 |
-| jacobgeisen | 2,293.8 | 2,294.0 | 2,327.8 | 2,285.2 | 2,289.3 | 2,306.2 |
+| alpaka | 66.6 | 65.6 | 64.7 | 65.0 | 64.8 | 65.0 |
+| alpaka control | 67.4 | 65.5 | 64.9 | 64.9 | 64.9 | 65.2 |
+| SandSnip3r | 66.9 | 66.5 | 66.2 | 65.2 | 65.2 | 65.2 |
+| SeqBlaze | 315.5 | 311.3 | 308.1 | 315.1 | 320.1 | 313.3 |
+| karims | 669.7 | 662.7 | 659.9 | 664.4 | 660.3 | 660.5 |
+| eliancode packed | 250.9 | 247.6 | 247.9 | 247.9 | 247.9 | 248.0 |
+| eliancode striped | 241.8 | 240.6 | 240.0 | 249.5 | 249.1 | 249.4 |
+| jacobgeisen | 2,430.2 | 2,407.1 | 2,405.1 | 2,403.3 | 2,403.2 | 2,409.1 |
 
 ### `results/gpu-rtx-2000e-ada.tsv`
 
 | Entry | `words` 1 | `words` 2 | `words` 3 | `letters` 1 | `letters` 2 | `letters` 3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| alpaka | 74.4 | 74.3 | 74.1 | 74.2 | 74.3 | 74.3 |
-| alpaka control | 74.5 | 74.3 | 74.3 | 74.3 | 74.3 | 74.3 |
-| SandSnip3r | 80.4 | 80.4 | 80.3 | 79.8 | 79.8 | 79.8 |
-| StringZilla warp | 164.9 | 164.9 | 165.2 | 165.1 | 165.3 | 165.3 |
-| SeqBlaze | 272.8 | 272.0 | 270.9 | 272.6 | 270.7 | 271.7 |
-| karims | 591.5 | 591.6 | 591.6 | 592.1 | 591.9 | 592.0 |
-| eliancode packed | 213.7 | 213.8 | 213.8 | 214.0 | 214.0 | 213.6 |
-| eliancode striped | 216.5 | 216.6 | 216.6 | 224.8 | 224.7 | 224.7 |
-| jacobgeisen | 1,959.6 | 1,969.6 | 1,965.8 | 1,964.2 | 1,962.0 | 1,960.9 |
+| alpaka | 68.8 | 68.2 | 68.0 | 68.2 | 68.1 | 68.1 |
+| alpaka control | 68.8 | 68.3 | 68.2 | 68.1 | 68.1 | 68.1 |
+| SandSnip3r | 79.9 | 79.8 | 79.8 | 79.5 | 79.5 | 79.4 |
+| StringZilla warp | 165.1 | 163.9 | 164.4 | 164.0 | 164.4 | 164.2 |
+| SeqBlaze | 283.3 | 272.8 | 272.0 | 272.8 | 270.9 | 266.9 |
+| karims | 589.0 | 588.8 | 588.7 | 589.2 | 589.2 | 589.1 |
+| eliancode packed | 213.2 | 212.5 | 212.5 | 212.6 | 213.0 | 212.8 |
+| eliancode striped | 215.8 | 215.7 | 215.7 | 223.8 | 223.7 | 223.7 |
+| jacobgeisen | 2,048.7 | 1,956.7 | 1,953.2 | 1,955.9 | 1,959.3 | 1,953.1 |

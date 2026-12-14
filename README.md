@@ -8,7 +8,7 @@
 - Input: [`levenshtein/levenshtein-words.txt`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/levenshtein-words.txt) of bddicken/languages.
 - Interface: one call of `distances(char** words, int count)` for each list, the C interface of that benchmark.
 - Program: [`levenshtein.cpp`](levenshtein.cpp) with [alpaka](https://github.com/electric-sheeple/alpaka/tree/9f3669b224c132b6a12b7beac14e83178ac1ef8d). One source is the entry of both races. The backend of the build places the algorithm.
-- Size: 611 lines of code. 94 lines serve both placements, 147 the GPU placement and 370 the CPU placement.
+- Size: 620 lines of code. 94 lines serve both placements, 156 the GPU placement and 370 the CPU placement.
 - The two placements follow two other entries: can1357 on a CPU (329 lines) and SandSnip3r on a GPU (773 lines). [algorithm.md](docs/algorithm.md#sources-of-the-design) states what the program takes and what it adds.
 - CPU race: each entry runs on one thread of one core.
 - GPU race: each entry runs on one GPU with one host thread.
@@ -23,9 +23,9 @@
 | CPU race, 1 thread | Ryzen 9 9950X3D | 93.8 µs | bitemyapp, 111.7 µs |
 | CPU race, 1 thread | Core i9-10980XE | 223.5 µs | eliancode, 238.7 µs |
 | CPU race, 1 thread | Cortex-X925 | 259.6 µs | can1357, 574.3 µs |
-| GPU race, 1 GPU | GB10 | 45.2 µs | SandSnip3r, 48.7 µs |
-| GPU race, 1 GPU | TITAN RTX | 72.5 µs | SandSnip3r, 66.1 µs |
-| GPU race, 1 GPU | RTX 2000E Ada | 74.3 µs | SandSnip3r, 80.4 µs |
+| GPU race, 1 GPU | GB10 | 44.4 µs | SandSnip3r, 49.2 µs |
+| GPU race, 1 GPU | TITAN RTX | 65.6 µs | SandSnip3r, 66.5 µs |
+| GPU race, 1 GPU | RTX 2000E Ada | 68.2 µs | SandSnip3r, 79.8 µs |
 
 The CPU race animation shows `results/cpu-ryzen-9950x3d.tsv`: AMD Ryzen 9 9950X3D, one core.
 The GPU race animation shows `results/gpu-gb10.tsv`: NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10.

@@ -38,6 +38,7 @@ A CPU puts the patterns across its lanes. Every other device puts the blocks acr
 - Lane k processes text byte t − k at tick t. A shuffle then gives its horizontal differences to lane k + 1.
 - A lane before its text receives a difference of zero and keeps its column.
 - A lane after its text continues the shuffles and commits no change.
+- A text of at most one panel goes to shared memory before the first tick. A tick then reads no global memory.
 - A panel holds 32 pattern bytes for each lane: 1,024 bytes on a warp of 32 lanes.
 - The next panel takes the horizontal differences of the last lane: two bits for each text byte, in a boundary buffer.
 - Two boundary buffers alternate. A barrier of the thread block separates consecutive panels.
@@ -150,9 +151,9 @@ A line of code is a line that is not blank and not a comment.
 
 | Program | Devices | Lines of code |
 | --- | --- | ---: |
-| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 611 |
+| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 620 |
 | The shared part of it | | 94 |
-| The GPU placement of it | | 147 |
+| The GPU placement of it | | 156 |
 | The CPU placement of it | | 370 |
 | can1357, `levenshtein_vec.cpp` | CPU | 329 |
 | SandSnip3r, `levenshtein_cuda.cu` | GPU | 773 |
