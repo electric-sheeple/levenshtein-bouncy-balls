@@ -29,7 +29,7 @@ The script fetches each source at its pinned revision into `third_party/` and ch
 
 | Path in `third_party/` | Source | Race |
 | --- | --- | --- |
-| `alpaka` | [electric-sheeple/alpaka](https://github.com/electric-sheeple/alpaka/tree/9f3669b224c132b6a12b7beac14e83178ac1ef8d), branch `integration/levenshtein` | Both |
+| `alpaka` | [electric-sheeple/alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca), branch `integration/levenshtein` | Both |
 | `languages` | [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein): the word list and the C reference | Both |
 | `fast-levenshtein` | bitemyapp/fast-levenshtein | CPU |
 | `eliancode` | eliancode/levenshtein | Both |

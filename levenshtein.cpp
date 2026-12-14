@@ -12,7 +12,7 @@
  * - A CPU thread is fast alone. The patterns of a text go across the lanes of a pack, and the blocks of a pattern
  *   stay in a loop. The texts go across the threads of the executor (`packs`).
  *
- * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (9f3669b22)
+ * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (516a0d29b)
  * Build: a CMake file with add_subdirectory(<alpaka>), add_library(levenshtein STATIC levenshtein.cpp),
  * target_link_libraries(levenshtein PRIVATE alpaka::alpaka) and alpaka_finalize(levenshtein) gives the library.
  * The alpaka options select the backend. For a GPU: -Dalpaka_DEP_CUDA=ON -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF.

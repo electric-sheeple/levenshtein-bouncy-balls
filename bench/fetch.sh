@@ -44,7 +44,7 @@ download() {
 gist=https://gist.githubusercontent.com
 
 # The program and the input.
-checkout alpaka https://github.com/electric-sheeple/alpaka.git 9f3669b224c132b6a12b7beac14e83178ac1ef8d
+checkout alpaka https://github.com/electric-sheeple/alpaka.git 516a0d29be5adca20d86003ec2adaa97cecacaca
 checkout languages https://github.com/bddicken/languages.git 48fce55eef1aab3d88cbc969ae0824d6fca31fcc
 
 # The CPU race. eliancode and StringZilla also supply entries of the GPU race.

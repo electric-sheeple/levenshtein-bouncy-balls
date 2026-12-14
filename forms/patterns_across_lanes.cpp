@@ -6,7 +6,7 @@
  * The patterns of a text are independent of each other. They go across the lanes of a SIMD pack,
  * and the blocks of a pattern stay in a loop. The texts go across the threads of the executor.
  *
- * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (9f3669b22)
+ * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (516a0d29b)
  * Build: CMakeLists.txt of the repository with -DLEV_SOURCE=forms/patterns_across_lanes.cpp.
  */
 #include <alpaka/alpaka.hpp>
