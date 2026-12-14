@@ -31,4 +31,4 @@ The CPU race animation shows `results/cpu-ryzen-9950x3d.tsv`: AMD Ryzen 9 9950X3
 The GPU race animation shows `results/gpu-gb10.tsv`: NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10.
 <!-- The lines of bench/tables.py end here. -->
 
-Documents: [method](docs/method.md) · [results](docs/results.md) · [algorithm](docs/algorithm.md) · [tuning](docs/tuning.md) · [reproduce](docs/reproduce.md)
+Documents: [method](docs/method.md) · [results](docs/results.md) · [algorithm](docs/algorithm.md) · [tuning](docs/tuning.md) · [forms](docs/forms.md) · [reproduce](docs/reproduce.md)

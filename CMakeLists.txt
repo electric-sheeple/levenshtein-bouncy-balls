@@ -10,9 +10,10 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
+set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, or one of the two files in forms/")
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 
-add_library(levenshtein STATIC levenshtein.cpp)
+add_library(levenshtein STATIC ${LEV_SOURCE})
 # A static library passes alpaka on to the link of its users only. check.cpp needs no alpaka header.
 target_link_libraries(levenshtein PRIVATE alpaka::alpaka)
 target_compile_definitions(levenshtein PRIVATE LEV_WARPS_PER_BLOCK=${LEV_WARPS_PER_BLOCK})
