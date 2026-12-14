@@ -2,6 +2,7 @@
 
 The driver [`bench/compare.cpp`](../bench/compare.cpp) runs one race.
 [`bench/build.sh`](../bench/build.sh) builds it for the CPU race or for the GPU race.
+The two-row race has another method. [two_rows.md](two_rows.md) states it.
 
 ## Task and interface
 

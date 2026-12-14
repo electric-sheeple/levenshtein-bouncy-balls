@@ -1,0 +1,19 @@
+# Forms of two_rows.cpp in the runner of the C reference. Runs of 5,000 ms after a warm-up of 1,000 ms.
+# Toolchain: GCC 15.2.0, Clang 22.1.8 for the form clang
+input	run	implementation	mean_us
+# words: 72 words, sum 554324
+words	1	alpaka	25372.8
+words	1	lanes-16	62296.5
+words	1	lanes-8	37798.9
+words	1	no-pack	44289.8
+words	1	clang	42396.4
+words	2	alpaka	25469.4
+words	2	lanes-16	62456.9
+words	2	lanes-8	37523.8
+words	2	no-pack	44182.2
+words	2	clang	42352.6
+words	3	alpaka	25385.9
+words	3	lanes-16	62454.9
+words	3	lanes-8	37774.4
+words	3	no-pack	44162.5
+words	3	clang	42310.3

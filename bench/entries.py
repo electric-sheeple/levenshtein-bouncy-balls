@@ -1,4 +1,4 @@
-"""The entries of the two races and the machines of the result files.
+"""The entries of the three races and the machines of the result files.
 
 bench/races.py and bench/tables.py read the entries from here. results/machines.tsv describes the machines.
 """
@@ -15,6 +15,15 @@ class Entry(NamedTuple):
     mark: str  # An icon of bench/icons.sh, or the text of a drawn chip.
     color: str
     source: str  # The source at its pinned revision. A relative path names a file of this repository.
+    option: str = ""  # An option that this build adds to the command of the benchmark, in the two-row race.
+
+    @property
+    def title(self):
+        """The name in the tables. A build with an option is a second build of the entry with the same label."""
+        return f"{self.label}, `{self.option}`" if self.option else self.label
+
+
+MICROSECONDS = {"µs": 1, "ms": 1000}
 
 
 class Race(NamedTuple):
@@ -22,12 +31,21 @@ class Race(NamedTuple):
     thread: str  # The parallel resources of each entry.
     slowdown: int  # The animation shows the time of one list multiplied by this factor.
     entries: tuple
+    inputs: tuple = ("words", "letters")  # The inputs of the driver.
+    statistic: str = "median_us"  # The column of a result file with the time of one run.
+    unit: str = "µs"  # The unit of the tables.
+    rules: str = ""  # A line of the animation for a race with rules of its own.
+
+    def time(self, us):
+        """A time in the unit of the race."""
+        return f"{us / MICROSECONDS[self.unit]:,.1f}"
 
 
 GITHUB = "https://github.com"
 GIST = "https://gist.github.com"
 ELIANCODE = f"{GITHUB}/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src"
 STRINGZILLA = f"{GITHUB}/ashvardanian/StringZilla/{{}}/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla"
+LANGUAGES = f"{GITHUB}/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein"
 ALPAKA = Entry("alpaka", "alpaka", "alpaka", "00A688", "../levenshtein.cpp")
 CONTROL = Entry("alpaka-control", "alpaka control", "alpaka", "00A688", "../levenshtein.cpp")
 
@@ -65,10 +83,27 @@ RACES = {
               f"{GITHUB}/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69"
               "/competing_baselines.cu"),
     )),
+    "rows": Race("Two-row race", "1 thread", 20, (
+        Entry("alpaka", "C++ with alpaka", "alpaka", "00A688", "../two_rows/two_rows.cpp"),
+        Entry("rust", "Rust", "rust", "E4492D", f"{LANGUAGES}/rust/src/levenshtein.rs"),
+        Entry("rust-native", "Rust", "rust", "E4492D", f"{LANGUAGES}/rust/src/levenshtein.rs",
+              "-C target-cpu=native"),
+        Entry("zig", "Zig", "zig", "F7A41D", f"{LANGUAGES}/zig/levenshtein.zig"),
+        Entry("fortran", "Fortran", "fortran", "7843AC", f"{LANGUAGES}/fortran/levenshtein.f90"),
+        Entry("fortran-native", "Fortran", "fortran", "7843AC", f"{LANGUAGES}/fortran/levenshtein.f90",
+              "-march=native"),
+        Entry("cpp", "C++", "cplusplus", "006EBE", f"{LANGUAGES}/cpp/run.cpp"),
+        Entry("c", "C", "c", "659AD2", f"{LANGUAGES}/c/levenshtein.c"),
+        Entry("c-native", "C", "c", "659AD2", f"{LANGUAGES}/c/levenshtein.c", "-march=native"),
+        Entry("java", "Java", "java", "B07219", f"{LANGUAGES}/jvm/levenshtein.java"),
+        Entry("csharp", "C#", "csharp", "A733AD", f"{LANGUAGES}/csharp/in-process/code.cs"),
+        Entry("python", "Python", "python", "F2B72C", f"{LANGUAGES}/py/levenshtein.py"),
+    ), inputs=("words",), statistic="mean_us", unit="ms",
+       rules="Wagner–Fischer with two rows, one pair at a time · the rules of bddicken/languages"),
 }
 
-# The inputs of the driver and the sums of their distances.
-INPUTS = {"words": 554324, "letters": 544808}
+# The sums of the distances of each input.
+SUMS = {"words": 554324, "letters": 544808}
 RUNS = (1, 2, 3)
 
 
@@ -88,19 +123,19 @@ def machines(results):
         return [Machine(**row) for row in csv.DictReader(table, delimiter="\t")]
 
 
-def read_times(source):
-    """Read one result file. Return the toolchain and {(input, entry, run): median in µs}."""
+def read_times(source, race):
+    """Read one result file of a race. Return the toolchain and {(input, entry, run): time of the run in µs}."""
     lines = Path(source).read_text().splitlines()
     runs = {}
     rows = (line for line in lines if not line.startswith("#"))
     for row in csv.DictReader(rows, delimiter="\t"):
         key = (row["input"], row["implementation"], int(row["run"]))
-        time = float(row["median_us"])
-        if key in runs or key[0] not in INPUTS or key[2] not in RUNS or not time > 0:
+        time = float(row[race.statistic])
+        if key in runs or key[0] not in race.inputs or key[2] not in RUNS or not time > 0:
             raise ValueError(f"Invalid timing for {key} in {source}")
         runs[key] = time
-    for case, total in INPUTS.items():
-        if f"# {case}: 72 words, sum {total}" not in lines:
+    for case in race.inputs:
+        if f"# {case}: 72 words, sum {SUMS[case]}" not in lines:
             raise ValueError(f"{source} has no result for the input {case} of 72 words.")
     toolchain = [line.split(": ", 1)[1] for line in lines if line.startswith("# Toolchain: ")]
     if len(toolchain) != 1:
@@ -109,6 +144,6 @@ def read_times(source):
 
 
 def medians(runs):
-    """Return {(input, entry): median of the run medians}."""
+    """Return {(input, entry): median of the runs}."""
     names = {(case, name) for case, name, _ in runs}
     return {key: statistics.median(runs[(*key, run)] for run in RUNS) for key in names}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the third-party sources of both races at their pinned revisions, then check their sums.
+# Fetch the third-party sources of the races at their pinned revisions, then check their sums.
 #
 # Usage: bench/fetch.sh [directory]
 # The default directory is third_party/ in the repository. bench/build.sh reads the sources from there.
@@ -43,7 +43,7 @@ download() {
 
 gist=https://gist.githubusercontent.com
 
-# The program and the input.
+# alpaka, and the benchmark with the input and the programs of the two-row race.
 checkout alpaka https://github.com/electric-sheeple/alpaka.git 516a0d29be5adca20d86003ec2adaa97cecacaca
 checkout languages https://github.com/bddicken/languages.git 48fce55eef1aab3d88cbc969ae0824d6fca31fcc
 

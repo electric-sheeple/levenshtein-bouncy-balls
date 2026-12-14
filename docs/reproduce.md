@@ -8,12 +8,14 @@ Run the commands in Bash from the root of the repository.
 | --- | --- | --- |
 | Git, curl, sha256sum | any | `bench/fetch.sh` |
 | CMake | 3.25 or later | The library of `levenshtein.cpp` |
-| Clang, as `clang-22` and `clang++-22` | 22, with libstdc++ 15 | Both races |
-| hwloc development files, objcopy | any | Both races |
+| Clang, as `clang-22` and `clang++-22` | 22, with libstdc++ 15 | The CPU race and the GPU race |
+| hwloc development files, objcopy | any | The CPU race and the GPU race |
 | rustc, as `RUSTC` (default `rustc-1.97`) | 1.97 or later | The CPU race |
 | Python 3 | any | The eliancode kernels on x86-64, the tables and the animations |
 | CUDA toolkit, as `CUDA_HOME` | 13 | The GPU race |
 | GCC, as `gcc-15` and `g++-15` | 15 | The host compiler of NVCC |
+| GCC, as `gcc-15`, `g++-15` and `gfortran-15` | 15 | The two-row race |
+| `cargo` (as `CARGO`, default `cargo-1.97`), `zig`, `javac` with `java`, `dotnet` | Zig 0.13. The results have cargo 1.97, OpenJDK 25 and .NET 10. | One entry each of the two-row race |
 | Pycairo, FFmpeg with libx264, rsvg-convert | any | The animations |
 
 `CUDA_ARCH` names the target of the GPU, for example `sm_121` for the GB10, `sm_89` for the RTX 2000E Ada and `sm_75` for the TITAN RTX.
@@ -29,8 +31,8 @@ The script fetches each source at its pinned revision into `third_party/` and ch
 
 | Path in `third_party/` | Source | Race |
 | --- | --- | --- |
-| `alpaka` | [electric-sheeple/alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca), branch `integration/levenshtein` | Both |
-| `languages` | [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein): the word list and the C reference | Both |
+| `alpaka` | [electric-sheeple/alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca), branch `integration/levenshtein` | All |
+| `languages` | [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein): the word list, the C reference and the programs of the two-row race | All |
 | `fast-levenshtein` | bitemyapp/fast-levenshtein | CPU |
 | `eliancode` | eliancode/levenshtein | Both |
 | `StringZilla` | ashvardanian/StringZilla | Both |
@@ -86,14 +88,25 @@ taskset -c 14 build/gpu/compare "$words" > results/gpu-gb10.tsv
 - Without a word list, the driver runs the boundary checks only.
 - The name of a result file starts with `cpu-` or `gpu-`. A new machine needs a row in [`results/machines.tsv`](../results/machines.tsv).
 
+## Run the two-row race
+
+```bash
+two_rows/race.sh 19 > results/rows-cortex-x925.tsv
+```
+
+- The argument is the core that runs the entries.
+- The script builds each entry in `build/rows/` and checks the entry of this repository. It names each entry that it leaves out.
+- `CARGO` names cargo. The default is `cargo-1.97`. `LEV_CXX` names the compiler of the entry. The default is `g++-15`.
+- The race takes 36 s for each entry, and more for Python.
+
 ## Write the tables and the animations
 
 ```bash
-bench/render.sh cpu-cortex-x925 gpu-gb10
+bench/render.sh cpu-cortex-x925 gpu-gb10 rows-cortex-x925
 ```
 
-The two arguments name the result files of the two animations.
-The script writes `docs/results.md`, the table of `README.md` and `media/cpu-race` and `media/gpu-race` as MP4 and GIF.
+The arguments name the result files of the animations. The prefix of a name selects the race.
+The script writes `docs/results.md`, the table of `README.md` and `media/<race>-race` as MP4 and GIF for each argument.
 The tables use every file in `results/`.
 On the first run, `bench/icons.sh` fetches the marks and the fonts into `build/icons/`.
 `bench/tables.py` alone writes the tables. It needs no Pycairo and no FFmpeg.

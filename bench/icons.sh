@@ -12,7 +12,7 @@ mkdir -p "$destination"
 cd "$destination"
 
 devicon=https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6
-for name in c cplusplus rust llvm; do
+for name in c cplusplus csharp fortran java llvm python rust zig; do
     curl -fsSL "$devicon/icons/$name/$name-original.svg" | rsvg-convert -w 112 -h 112 -o "$name.png"
 done
 

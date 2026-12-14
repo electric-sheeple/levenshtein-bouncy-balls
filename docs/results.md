@@ -1,13 +1,17 @@
 # Results
 
 `bench/tables.py` writes this file from the files in `results/`.
-Each time is in µs for one list call on 72 words, which gives 2,556 distances.
-Each time is the median of three run medians. A run has 51 timed passes of each entry.
+Each time is for one list call on 72 words, which gives 2,556 distances.
 The input `words` is the word list of bddicken/languages.
 The input `letters` keeps each length and replaces each byte with a random lowercase letter.
-The entry `alpaka control` times the alpaka function a second time.
-A dash marks an entry that the machine cannot build. [method.md](method.md) gives the conditions.
+A dash marks an entry that the build of the machine leaves out.
 Bold marks the smallest time in a column. The control does not count.
+
+- CPU race and GPU race: times in µs. [method.md](method.md) gives the conditions.
+  Each time is the median of three run medians. A run has 51 timed passes of each entry.
+  The entry `alpaka control` times the alpaka function a second time.
+- Two-row race: times in ms. [two_rows.md](two_rows.md) gives the conditions.
+  Each time is the median of three runs. A run gives the mean time of the list calls in 10 s.
 
 ## Machines
 
@@ -19,25 +23,31 @@ Bold marks the smallest time in a column. The control does not count.
 | `results/gpu-gb10.tsv` | NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10 | Clang 22.1.8, NVCC 13.0.48 with GCC 15.2.0, sm_121 |
 | `results/gpu-titan-rtx.tsv` | NVIDIA TITAN RTX, host thread on one core of an Intel Core i9-10980XE | Clang 22.1.8, NVCC 13.0.88 with GCC 15.2.0, sm_75 |
 | `results/gpu-rtx-2000e-ada.tsv` | NVIDIA RTX 2000E Ada Generation, host thread on one core of an AMD Ryzen 9 9950X3D | Clang 22.1.2, NVCC 13.5.79 with GCC 15.2.0, sm_89 |
+| `results/rows-ryzen-9950x3d.tsv` | AMD Ryzen 9 9950X3D, one core | GCC 15.2.0, cargo 1.97.1, Zig 0.13.0, OpenJDK 25.0.5.1, .NET 10.0.116, CPython 3.14.4 |
+| `results/rows-i9-10980xe.tsv` | Intel Core i9-10980XE, one core | GCC 15.2.0, cargo 1.97.1, Zig 0.13.0, CPython 3.12.3 |
+| `results/rows-cortex-x925.tsv` | NVIDIA GB10, one Cortex-X925 core | GCC 15.2.0, cargo 1.97.1, Zig 0.13.0, OpenJDK 25.0.5.1, .NET 10.0.116, CPython 3.12.3 |
 
 ## First entry on each machine
 
 | Race | Machine | Input | First entry | Time | alpaka |
 | --- | --- | --- | --- | ---: | ---: |
-| CPU race | Ryzen 9 9950X3D | `words` | alpaka | 93.8 | 93.8 |
-| CPU race | Ryzen 9 9950X3D | `letters` | alpaka | 104.3 | 104.3 |
-| CPU race | Core i9-10980XE | `words` | alpaka | 223.5 | 223.5 |
-| CPU race | Core i9-10980XE | `letters` | alpaka | 266.8 | 266.8 |
-| CPU race | Cortex-X925 | `words` | alpaka | 259.6 | 259.6 |
-| CPU race | Cortex-X925 | `letters` | alpaka | 317.9 | 317.9 |
-| GPU race | GB10 | `words` | alpaka | 44.4 | 44.4 |
-| GPU race | GB10 | `letters` | alpaka | 44.4 | 44.4 |
-| GPU race | TITAN RTX | `words` | alpaka | 65.6 | 65.6 |
-| GPU race | TITAN RTX | `letters` | alpaka | 65.0 | 65.0 |
-| GPU race | RTX 2000E Ada | `words` | alpaka | 68.2 | 68.2 |
-| GPU race | RTX 2000E Ada | `letters` | alpaka | 68.1 | 68.1 |
+| CPU race | Ryzen 9 9950X3D | `words` | alpaka | 93.8 µs | 93.8 µs |
+| CPU race | Ryzen 9 9950X3D | `letters` | alpaka | 104.3 µs | 104.3 µs |
+| CPU race | Core i9-10980XE | `words` | alpaka | 223.5 µs | 223.5 µs |
+| CPU race | Core i9-10980XE | `letters` | alpaka | 266.8 µs | 266.8 µs |
+| CPU race | Cortex-X925 | `words` | alpaka | 259.6 µs | 259.6 µs |
+| CPU race | Cortex-X925 | `letters` | alpaka | 317.9 µs | 317.9 µs |
+| GPU race | GB10 | `words` | alpaka | 44.4 µs | 44.4 µs |
+| GPU race | GB10 | `letters` | alpaka | 44.4 µs | 44.4 µs |
+| GPU race | TITAN RTX | `words` | alpaka | 65.6 µs | 65.6 µs |
+| GPU race | TITAN RTX | `letters` | alpaka | 65.0 µs | 65.0 µs |
+| GPU race | RTX 2000E Ada | `words` | alpaka | 68.2 µs | 68.2 µs |
+| GPU race | RTX 2000E Ada | `letters` | alpaka | 68.1 µs | 68.1 µs |
+| Two-row race | Ryzen 9 9950X3D | `words` | C++ with alpaka | 26.9 ms | 26.9 ms |
+| Two-row race | Core i9-10980XE | `words` | C++ with alpaka | 25.9 ms | 25.9 ms |
+| Two-row race | Cortex-X925 | `words` | C++ with alpaka | 23.3 ms | 23.3 ms |
 
-## CPU race, 1 thread
+## CPU race, 1 thread, times in µs
 
 ### `words`
 
@@ -69,7 +79,7 @@ Bold marks the smallest time in a column. The control does not count.
 | [RapidFuzz](https://github.com/rapidfuzz/rapidfuzz-cpp/tree/a8127f1acfd8815b0c8f618bfbd35bacbb1ed9ae) | 1,979.6 | 2,939.4 | 2,429.6 |
 | [Edlib](https://github.com/Martinsos/edlib/tree/ec2310eda1841ab48c14cd3d866778a4f5eb1491) | 6,033.3 | 13,419.2 | 7,524.7 |
 
-## GPU race, 1 GPU
+## GPU race, 1 GPU, times in µs
 
 ### `words`
 
@@ -99,9 +109,28 @@ Bold marks the smallest time in a column. The control does not count.
 | [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 192.9 | 249.4 | 223.7 |
 | [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,011.0 | 2,403.3 | 1,955.9 |
 
-## Run medians
+## Two-row race, 1 thread, times in ms
 
-Each cell is the median of the 51 timed passes of one run.
+### `words`
+
+| Entry | Ryzen 9 9950X3D | Core i9-10980XE | Cortex-X925 |
+| --- | ---: | ---: | ---: |
+| [C++ with alpaka](../two_rows/two_rows.cpp) | **26.9** | **25.9** | **23.3** |
+| [Rust](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/rust/src/levenshtein.rs) | 36.6 | 83.5 | 42.6 |
+| [Rust, `-C target-cpu=native`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/rust/src/levenshtein.rs) | 49.7 | 83.7 | 40.4 |
+| [Zig](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/zig/levenshtein.zig) | 39.1 | 83.7 | 42.5 |
+| [Fortran](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/fortran/levenshtein.f90) | 47.0 | 50.0 | 41.3 |
+| [Fortran, `-march=native`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/fortran/levenshtein.f90) | 47.0 | 50.4 | 32.7 |
+| [C++](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/cpp/run.cpp) | 47.5 | 47.9 | 32.7 |
+| [C](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/c/levenshtein.c) | 57.1 | 55.6 | 38.3 |
+| [C, `-march=native`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/c/levenshtein.c) | 56.9 | 55.6 | 30.0 |
+| [Java](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/jvm/levenshtein.java) | 60.6 | — | 77.1 |
+| [C#](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/csharp/in-process/code.cs) | 72.1 | — | 72.7 |
+| [Python](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/py/levenshtein.py) | 3,310.4 | 14,411.4 | 7,050.1 |
+
+## Runs
+
+Each cell is the time of one run, in the unit of its race.
 
 ### `results/cpu-ryzen-9950x3d.tsv`
 
@@ -186,3 +215,52 @@ Each cell is the median of the 51 timed passes of one run.
 | eliancode packed | 213.2 | 212.5 | 212.5 | 212.6 | 213.0 | 212.8 |
 | eliancode striped | 215.8 | 215.7 | 215.7 | 223.8 | 223.7 | 223.7 |
 | jacobgeisen | 2,048.7 | 1,956.7 | 1,953.2 | 1,955.9 | 1,959.3 | 1,953.1 |
+
+### `results/rows-ryzen-9950x3d.tsv`
+
+| Entry | `words` 1 | `words` 2 | `words` 3 |
+| --- | ---: | ---: | ---: |
+| C++ with alpaka | 26.7 | 26.9 | 27.0 |
+| Rust | 36.4 | 36.6 | 36.6 |
+| Rust, `-C target-cpu=native` | 49.6 | 49.7 | 49.7 |
+| Zig | 38.9 | 39.1 | 39.2 |
+| Fortran | 46.7 | 47.0 | 47.1 |
+| Fortran, `-march=native` | 46.8 | 47.0 | 47.1 |
+| C++ | 47.1 | 47.5 | 47.6 |
+| C | 56.8 | 57.1 | 57.4 |
+| C, `-march=native` | 56.5 | 56.9 | 57.0 |
+| Java | 60.2 | 60.6 | 60.6 |
+| C# | 72.1 | 71.3 | 72.1 |
+| Python | 3,284.6 | 3,310.8 | 3,310.4 |
+
+### `results/rows-i9-10980xe.tsv`
+
+| Entry | `words` 1 | `words` 2 | `words` 3 |
+| --- | ---: | ---: | ---: |
+| C++ with alpaka | 25.7 | 25.9 | 25.9 |
+| Rust | 83.5 | 84.0 | 81.9 |
+| Rust, `-C target-cpu=native` | 83.8 | 83.7 | 81.4 |
+| Zig | 83.7 | 84.0 | 81.9 |
+| Fortran | 50.0 | 50.2 | 48.8 |
+| Fortran, `-march=native` | 50.4 | 50.7 | 49.4 |
+| C++ | 48.1 | 47.9 | 46.9 |
+| C | 56.1 | 55.6 | 55.4 |
+| C, `-march=native` | 56.9 | 55.6 | 54.5 |
+| Python | 14,609.1 | 14,411.4 | 14,188.7 |
+
+### `results/rows-cortex-x925.tsv`
+
+| Entry | `words` 1 | `words` 2 | `words` 3 |
+| --- | ---: | ---: | ---: |
+| C++ with alpaka | 23.3 | 23.3 | 23.3 |
+| Rust | 42.6 | 42.6 | 42.6 |
+| Rust, `-C target-cpu=native` | 40.4 | 40.4 | 40.4 |
+| Zig | 42.5 | 42.5 | 42.5 |
+| Fortran | 41.1 | 41.3 | 41.3 |
+| Fortran, `-march=native` | 32.7 | 32.7 | 32.7 |
+| C++ | 32.7 | 32.7 | 32.7 |
+| C | 38.3 | 38.3 | 38.3 |
+| C, `-march=native` | 30.0 | 30.0 | 30.0 |
+| Java | 77.2 | 77.1 | 77.1 |
+| C# | 72.7 | 72.7 | 72.6 |
+| Python | 7,050.1 | 7,034.3 | 7,051.6 |

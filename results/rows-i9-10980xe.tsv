@@ -1,0 +1,34 @@
+# The runner of each entry reports the mean time of the list calls of one run.
+# Toolchain: GCC 15.2.0, cargo 1.97.1, Zig 0.13.0, CPython 3.12.3
+input	run	implementation	mean_us
+# words: 72 words, sum 554324
+words	1	alpaka	25726.9
+words	1	c	56125.9
+words	1	c-native	56866.5
+words	1	cpp	48072.1
+words	1	fortran	50039.6
+words	1	fortran-native	50422.4
+words	1	rust	83546.0
+words	1	rust-native	83795.5
+words	1	zig	83735.4
+words	1	python	14609076.4
+words	2	alpaka	25949.2
+words	2	c	55560.6
+words	2	c-native	55589.0
+words	2	cpp	47910.8
+words	2	fortran	50159.8
+words	2	fortran-native	50676.9
+words	2	rust	84027.5
+words	2	rust-native	83659.9
+words	2	zig	84045.0
+words	2	python	14411366.2
+words	3	alpaka	25926.6
+words	3	c	55402.7
+words	3	c-native	54457.5
+words	3	cpp	46875.4
+words	3	fortran	48830.3
+words	3	fortran-native	49405.8
+words	3	rust	81914.4
+words	3	rust-native	81383.1
+words	3	zig	81938.2
+words	3	python	14188705.9
