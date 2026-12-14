@@ -1,0 +1,149 @@
+/**
+ * Check the distances of levenshtein.cpp against the scalar Wagner–Fischer recurrence.
+ *
+ * Usage: check [word list]. Without a word list, the program runs the boundary checks only.
+ * With a word list, it also checks that list, the same list with random letters, and two lists of generated words.
+ * CMakeLists.txt builds this program as the target `check`.
+ */
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The C interface of bddicken/languages, as levenshtein.cpp defines it.
+struct distances_result_t {
+    long* distances;
+    int count;
+};
+extern "C" distances_result_t* distances(char** words, int count);
+
+namespace {
+
+using Words = std::vector<std::string>;
+
+/// The independent check uses the scalar Wagner–Fischer recurrence.
+long distance(std::string_view a, std::string_view b) {
+    std::vector<long> row(b.size() + 1);
+    std::iota(row.begin(), row.end(), 0L);
+    for (char c : a) {
+        long diagonal = row[0]++;
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            const long above = row[j];
+            row[j] = std::min({above + 1, row[j - 1] + 1, diagonal + (c != b[j - 1])});
+            diagonal = above;
+        }
+    }
+    return row.back();
+}
+
+/// The caller frees the distance array first, then the result.
+struct FreeResult {
+    void operator()(distances_result_t* result) const noexcept {
+        std::free(result->distances);
+        std::free(result);
+    }
+};
+
+/// Check every distance in input order. Return the sum of the distances.
+long check(Words words) {
+    std::vector<char*> pointers;
+    for (auto& word : words) pointers.push_back(word.data());
+    const std::unique_ptr<distances_result_t, FreeResult> result{
+        distances(pointers.data(), static_cast<int>(pointers.size()))};
+    if (!result) throw std::runtime_error("The distance calculation failed.");
+    long sum = 0;
+    int index = 0;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        for (std::size_t j = i + 1; j < words.size(); ++j) {
+            const auto expected = distance(words[i], words[j]);
+            if (index >= result->count || result->distances[index] != expected) {
+                throw std::runtime_error("Incorrect distance for words " + std::to_string(i)
+                                         + " and " + std::to_string(j) + ".");
+            }
+            ++index;
+            sum += expected;
+        }
+    }
+    if (result->count != index) throw std::runtime_error("Incorrect pair count.");
+    return sum;
+}
+
+void check_boundaries() {
+    check({});
+    check({"one"});
+    check({"", "", "a", "a", "aaa", "b", "bb"});
+    check({"", "kitten", "", "sitting", "kitten", "ab", "ba", "aa", "a", "aaaaa", "\xff\x80", "\xff\xff"});
+
+    std::mt19937 random{147};
+    Words words;
+    for (int length : {1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 1025, 1031}) {
+        auto& word = words.emplace_back();
+        while (word.size() < static_cast<std::size_t>(length))
+            word.push_back(static_cast<char>(1 + random() % 255));
+    }
+    auto duplicate = words.back();
+    words.push_back(duplicate);
+    duplicate.erase(63, 1);
+    duplicate.insert(128, "x");
+    words.push_back(duplicate);
+    check(words);
+
+    // Partial packs, multiple batches and equal lengths in a non-sorted input.
+    words.clear();
+    for (int i = 0; i < 160; ++i) {
+        auto& word = words.emplace_back();
+        const auto length = 2 + random() % 97;
+        while (word.size() < length) word.push_back(static_cast<char>('a' + random() % 3));
+    }
+    check(words);
+}
+
+void verify(const Words& words) {
+    std::cout << words.size() << " words, sum " << check(words) << '\n';
+}
+
+void randomize(Words& words) {
+    std::mt19937 random{61};
+    for (auto& word : words)
+        for (char& byte : word) byte = static_cast<char>('a' + random() % 26);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    check_boundaries();
+    std::cout << "Boundary checks passed.\n";
+    if (argc == 1) return 0;
+    if (argc != 2) throw std::invalid_argument("Supply one word list.");
+
+    std::ifstream file(argv[1]);
+    Words words;
+    for (std::string word; std::getline(file, word);)
+        if (!word.empty()) words.push_back(word);
+    if (!file.eof() || words.size() < 2) throw std::runtime_error("Cannot read the word list.");
+
+    std::cout << "Input: ";
+    verify(words);
+    randomize(words);
+    std::cout << "Random letters, same lengths: ";
+    verify(words);
+
+    Words boundary;
+    for (int i = 0; i < 64; ++i) boundary.emplace_back(60 + i % 11, ' ');
+    randomize(boundary);
+    std::cout << "Random letters, 60 to 70 bytes: ";
+    verify(boundary);
+
+    Words tall;
+    for (int i = 0; i < 10; ++i) tall.emplace_back(1025 + 20 * i, ' ');
+    randomize(tall);
+    std::cout << "Random letters, 1025 to 1205 bytes: ";
+    verify(tall);
+}

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Build the driver of one race into build/<race>/compare. Each build starts from an empty directory.
+#
+# Usage: bench/build.sh cpu|gpu [CMake options for levenshtein.cpp, for example -DLEV_WARPS_PER_BLOCK=4]
+#
+# Requirements of both races:
+#   - Clang 22 as clang-22 and clang++-22, with libstdc++ 15.
+#   - CMake 3.25 or later, objcopy and the hwloc development files.
+#   - The sources of bench/fetch.sh in third_party/, or in the directory that LEV_THIRD_PARTY names.
+# Requirements of the CPU race:
+#   - rustc 1.97 or later. RUSTC names the compiler. The default is rustc-1.97.
+#   - On x86-64, Python 3 for the eliancode kernels.
+# Requirements of the GPU race:
+#   - CUDA_HOME names the CUDA toolkit. CUDA_ARCH names the GPU target, for example sm_121.
+#   - GCC 15 as gcc-15 and g++-15. It is the host compiler of NVCC.
+#
+# The host decides three entries. The script names each entry that it leaves out.
+#   - eliancode in the CPU race needs x86-64 with AVX2.
+#   - JuliaScript needs x86-64 with AVX-512 F and VL.
+#   - The StringZilla warp adapter needs sm_80 or later. Its lane sum uses the redux instruction.
+set -euo pipefail
+
+race=${1:?Supply the race: cpu or gpu.}
+shift
+if [[ $race != cpu && $race != gpu ]]; then
+    echo "Unknown race: $race. Supply cpu or gpu." >&2
+    exit 1
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+bench=$root/bench
+out=$root/build/$race
+sources=${LEV_THIRD_PARTY:-$root/third_party}
+if [[ ! -d $sources ]]; then
+    echo "$sources does not exist. Run bench/fetch.sh first." >&2
+    exit 1
+fi
+cd "$sources"
+sha256sum --quiet --ignore-missing -c "$bench/sources.sha256"
+rm -rf "$out"
+mkdir -p "$out"
+
+flags=(-std=c++23 -O3 -march=native -DNDEBUG -isystem "$PWD/languages/levenshtein/c")
+objects=()
+driver=("$bench/compare.cpp")
+toolchain="Clang $(clang++-22 -dumpversion)"
+
+# Build the static library of levenshtein.cpp through its CMake file. The CMake options select the backend.
+library() {
+    local cc=$1 cxx=$2
+    shift 2
+    if ! { CC=$cc CXX=$cxx cmake -S "$root" -B "$out/levenshtein" -DCMAKE_BUILD_TYPE=Release \
+               -DLEV_ALPAKA="$PWD/alpaka" "$@" &&
+           cmake --build "$out/levenshtein" --target levenshtein; } > "$out/levenshtein.log" 2>&1; then
+        tail -n 40 "$out/levenshtein.log" >&2
+        echo "The build of levenshtein.cpp failed. The log is $out/levenshtein.log." >&2
+        exit 1
+    fi
+    objects+=("$out/levenshtein/liblevenshtein.a" -lhwloc)
+}
+
+# The predefined macros of the native target decide the x86 entries.
+native=$(clang++-22 -march=native -dM -E -x c++ /dev/null)
+has() {
+    grep -q "^#define $1 1$" <<< "$native"
+}
+
+cpu() {
+    # The serial executor gives the alpaka entry one thread.
+    library clang-22 clang++-22 -Dalpaka_DEP_OMP=OFF "$@"
+    local rustc=${RUSTC:-rustc-1.97}
+    local rust=("$rustc" --edition=2021 -C target-cpu=native -C opt-level=3 -C codegen-units=1)
+    toolchain+=", rustc $("$rustc" --version | cut -d ' ' -f 2)"
+
+    "${rust[@]}" --crate-type staticlib fast-levenshtein/src/lib.rs -o "$out/bitemyapp.a"
+    objcopy --redefine-sym distances=bitemyapp_list "$out/bitemyapp.a"
+
+    clang++-22 "${flags[@]}" -c can1357.cpp -o "$out/can1357.o"
+    objcopy --redefine-sym distances=can1357_list "$out/can1357.o"
+
+    # The gist uses the unstable feature portable_simd. RUSTC_BOOTSTRAP permits it for the crate `unchecked` only.
+    RUSTC_BOOTSTRAP=unchecked "${rust[@]}" -C panic=abort --out-dir "$out" \
+        --crate-type rlib --crate-name unchecked nekrolm-unsafe.rs
+    "${rust[@]}" -C panic=abort --out-dir "$out" --crate-type staticlib "$bench/nekrolm.rs" \
+        --extern unchecked="$out/libunchecked.rlib"
+
+    clang++-22 "${flags[@]}" -Iedlib/edlib/include -c edlib/edlib/src/edlib.cpp -o "$out/edlib.o"
+    clang++-22 "${flags[@]}" -isystem edlib/edlib/include -isystem rapidfuzz-cpp -DSTRINGZILLA_HEADER_ONLY=1 \
+        -isystem StringZilla/c -isystem StringZilla/include -c "$bench/cpu_adapters.cpp" -o "$out/cpu_adapters.o"
+    objects+=("$out"/{bitemyapp.a,can1357.o,libnekrolm.a,edlib.o,cpu_adapters.o})
+
+    if has __x86_64__ && has __AVX2__; then
+        python3 eliancode/src/gen_cpu_kernels.py > "$out/eliancode_kernels.S"
+        clang-22 -c "$out/eliancode_kernels.S" -o "$out/eliancode_kernels.o"
+        clang++-22 "${flags[@]}" -DSHORTCUTS=1 -Ddistances=eliancode_list -c eliancode/src/lev_cpu.cpp \
+            -o "$out/eliancode.o"
+        objects+=("$out"/{eliancode.o,eliancode_kernels.o})
+        driver+=(-DWITH_ELIANCODE)
+    else
+        echo "The CPU race leaves out eliancode. It needs x86-64 with AVX2."
+    fi
+    if has __x86_64__ && has __AVX512F__ && has __AVX512VL__; then
+        clang-22 -O3 -march=native -c juliascript.ll -o "$out/juliascript.o"
+        objcopy --redefine-sym levenshtein=juliascript_pair "$out/juliascript.o"
+        objects+=("$out/juliascript.o")
+        driver+=(-DWITH_JULIASCRIPT)
+    else
+        echo "The CPU race leaves out JuliaScript. It needs x86-64 with AVX-512 F and VL."
+    fi
+    # The Rust libraries need the dynamic loader and the thread library.
+    objects+=(-ldl -pthread)
+}
+
+gpu() {
+    local cuda=${CUDA_HOME:?Set CUDA_HOME to the CUDA toolkit.}
+    local arch=${CUDA_ARCH:?Set CUDA_ARCH to the GPU target, for example sm_121.}
+    local sm=${arch//[!0-9]/}
+    # NVCC builds the library with the CUDA backend alone, because the library uses the first enabled backend.
+    library gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF \
+        -DCMAKE_CUDA_COMPILER="$cuda/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES="$sm" "$@"
+    local nvcc=("$cuda/bin/nvcc" -std=c++20 -O3 -DNDEBUG -ccbin g++-15 -arch="$arch" -I"$PWD/languages/levenshtein/c")
+    toolchain+=", NVCC $("$cuda/bin/nvcc" --version | sed -n 's/.*, V\([0-9.]*\)$/\1/p')"
+    toolchain+=" with GCC $(g++-15 -dumpfullversion), $arch"
+
+    "${nvcc[@]}" -Ddistances=sandsnip3r_list -c sandsnip3r.cu -o "$out/sandsnip3r.o"
+
+    # The striped source includes the x86 intrinsic header but uses no x86 intrinsics.
+    sed '/^#include <immintrin.h>/d' eliancode/src/lev_gpu_shortcuts.cu > "$out/eliancode_striped.cu"
+    "${nvcc[@]}" -DSPLIT=1 -DLANES=384 -Ieliancode/src -c "$out/eliancode_striped.cu" -o "$out/eliancode_striped.o"
+    # The two eliancode sources define different kernels and types with the same names.
+    sed '/^#include "lev_gpu.h"/a namespace packed {
+         $a }' eliancode/src/lev_gpu.cu > "$out/eliancode_packed.cu"
+    "${nvcc[@]}" -DSPLIT=1 -Ieliancode/src -c "$out/eliancode_packed.cu" -o "$out/eliancode_packed.o"
+
+    # Baseline B of jacobgeisen. Its protein alphabet aliases upper and lower case.
+    # Use ASCII and size the column for 1024 bytes.
+    mkdir -p "$out/headers"
+    sed -n '/^constexpr int MAX_WORDS/p; /^__global__ void myers_bitparallel_kernel(/,/^}/p' \
+        cuda-edit-distance-wavefront/competing_baselines.cu |
+        sed 's/Peq\[32\]/Peq[128]/;s/c < 32/c < 128/;s/\& 31/\& 127/g; s/(MAX_SEQ_LEN + 63) \/ 64;.*/16;/' \
+            > "$out/headers/myers_kernel.cuh"
+    local adapters=(--expt-relaxed-constexpr -I"$out/headers" -Iseqblaze/crates/seqblaze-cuda/kernels
+                    -Ieditdist-bench/csrc)
+    if (( sm >= 80 )); then
+        # Only the device uses StringZilla. Keep the host vector intrinsics out of the device pass.
+        adapters+=(-DWITH_STRINGZILLA_WARP -DSTRINGZILLA_ARCH_ARM64_NEON_=0 -DSTRINGZILLA_ARCH_ARM64_SVE_=0
+                   -IStringZilla/c -IStringZilla/include)
+        driver+=(-DWITH_STRINGZILLA_WARP)
+    else
+        echo "The GPU race leaves out the StringZilla warp adapter. It needs sm_80 or later."
+    fi
+    "${nvcc[@]}" "${adapters[@]}" -c "$bench/gpu_adapters.cu" -o "$out/gpu_adapters.o"
+
+    driver+=(-Ieliancode/src "$bench/eliancode_gpu.cpp")
+    objects+=("$out"/{sandsnip3r.o,eliancode_striped.o,eliancode_packed.o,gpu_adapters.o}
+              -L"$cuda/lib64" -Wl,-rpath,"$cuda/lib64" -lcudart)
+}
+
+"$race" "$@"
+
+# The C reference gives the expected distances. Its own list function gets another name.
+clang-22 -std=c17 -O3 -march=native -Wno-header-guard -Ddistances=c_distances \
+    -c languages/levenshtein/c/levenshtein.c -o "$out/oracle.o"
+race_macro=RACE_${race^^}
+clang++-22 "${flags[@]}" -D"$race_macro" -DLEV_TOOLCHAIN="\"$toolchain\"" "${driver[@]}" "$out/oracle.o" \
+    "${objects[@]}" -o "$out/compare"
+echo "Built $out/compare. Toolchain: $toolchain."

@@ -1,0 +1,99 @@
+# Reproduce
+
+Run the commands in Bash from the root of the repository.
+
+## Requirements
+
+| Tool | Version | Use |
+| --- | --- | --- |
+| Git, curl, sha256sum | any | `bench/fetch.sh` |
+| CMake | 3.25 or later | The library of `levenshtein.cpp` |
+| Clang, as `clang-22` and `clang++-22` | 22, with libstdc++ 15 | Both races |
+| hwloc development files, objcopy | any | Both races |
+| rustc, as `RUSTC` (default `rustc-1.97`) | 1.97 or later | The CPU race |
+| Python 3 | any | The eliancode kernels on x86-64, the tables and the animations |
+| CUDA toolkit, as `CUDA_HOME` | 13 | The GPU race |
+| GCC, as `gcc-15` and `g++-15` | 15 | The host compiler of NVCC |
+| Pycairo, FFmpeg with libx264, rsvg-convert | any | The animations |
+
+`CUDA_ARCH` names the target of the GPU, for example `sm_121` for the GB10, `sm_89` for the RTX 2000E Ada and `sm_75` for the TITAN RTX.
+
+## Fetch the sources
+
+```bash
+bench/fetch.sh
+```
+
+The script fetches each source at its pinned revision into `third_party/` and checks the sums in [`bench/sources.sha256`](../bench/sources.sha256).
+`bench/fetch.sh` names the revisions. Git ignores `third_party/`.
+
+| Path in `third_party/` | Source | Race |
+| --- | --- | --- |
+| `alpaka` | [electric-sheeple/alpaka](https://github.com/electric-sheeple/alpaka/tree/9f3669b224c132b6a12b7beac14e83178ac1ef8d), branch `integration/levenshtein` | Both |
+| `languages` | [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein): the word list and the C reference | Both |
+| `fast-levenshtein` | bitemyapp/fast-levenshtein | CPU |
+| `eliancode` | eliancode/levenshtein | Both |
+| `StringZilla` | ashvardanian/StringZilla | Both |
+| `rapidfuzz-cpp` | rapidfuzz/rapidfuzz-cpp | CPU |
+| `edlib` | Martinsos/edlib | CPU |
+| `can1357.cpp` | The gist of can1357, `levenshtein_vec.cpp` | CPU |
+| `nekrolm-unsafe.rs` | The gist of Nekrolm, `unsafe.rs` | CPU |
+| `juliascript.ll` | The gist of julia-script, `levenshtein.ll` | CPU |
+| `sandsnip3r.cu` | The gist of SandSnip3r, `levenshtein_cuda.cu` | GPU |
+| `seqblaze` | astding/seqblaze | GPU |
+| `editdist-bench` | karims/editdist-bench | GPU |
+| `cuda-edit-distance-wavefront` | jacobgeisen/cuda-edit-distance-wavefront | GPU |
+
+To use sources in another directory, give that directory in `LEV_THIRD_PARTY`, or link each path of the table into `third_party/`.
+`bench/build.sh` checks the sums of the files that exist.
+
+## Check the program
+
+[`CMakeLists.txt`](../CMakeLists.txt) builds the library `levenshtein` and the program `check`.
+`check` compares every distance with the scalar Wagner–Fischer recurrence.
+State the compilers. The CUDA build needs a GCC 15 host compiler.
+
+```bash
+words=third_party/languages/levenshtein/levenshtein-words.txt
+CC=clang-22 CXX=clang++-22 cmake -S . -B build/serial -DCMAKE_BUILD_TYPE=Release -Dalpaka_DEP_OMP=OFF
+cmake --build build/serial
+build/serial/check "$words"
+
+CC=gcc-15 CXX=g++-15 cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES=121 \
+    -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF
+cmake --build build/cuda
+build/cuda/check "$words"
+```
+
+Without `-Dalpaka_DEP_OMP=OFF`, the CPU build uses the OpenMP executor of alpaka.
+
+## Run the races
+
+```bash
+words=third_party/languages/levenshtein/levenshtein-words.txt
+bench/build.sh cpu
+taskset -c 19 build/cpu/compare "$words" > results/cpu-cortex-x925.tsv
+
+export CUDA_HOME=/usr/local/cuda CUDA_ARCH=sm_121
+bench/build.sh gpu
+taskset -c 14 build/gpu/compare "$words" > results/gpu-gb10.tsv
+```
+
+- `taskset` pins the driver to one core. Select a core that no other work uses.
+- Each build states the entries that the machine cannot build.
+- One run of the driver writes one result file. The file holds the three runs of both inputs. Do not join the output of two runs: `bench/tables.py` refuses a repeated run.
+- Without a word list, the driver runs the boundary checks only.
+- The name of a result file starts with `cpu-` or `gpu-`. A new machine needs a row in [`results/machines.tsv`](../results/machines.tsv).
+
+## Write the tables and the animations
+
+```bash
+bench/render.sh cpu-cortex-x925 gpu-gb10
+```
+
+The two arguments name the result files of the two animations.
+The script writes `docs/results.md`, the table of `README.md` and `media/cpu-race` and `media/gpu-race` as MP4 and GIF.
+The tables use every file in `results/`.
+On the first run, `bench/icons.sh` fetches the marks and the fonts into `build/icons/`.
+`bench/tables.py` alone writes the tables. It needs no Pycairo and no FFmpeg.

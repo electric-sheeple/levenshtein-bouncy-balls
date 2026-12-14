@@ -1,0 +1,7 @@
+file	name	description
+cpu-ryzen-9950x3d	Ryzen 9 9950X3D	AMD Ryzen 9 9950X3D, one core
+cpu-i9-10980xe	Core i9-10980XE	Intel Core i9-10980XE, one core
+cpu-cortex-x925	Cortex-X925	NVIDIA GB10, one Cortex-X925 core
+gpu-gb10	GB10	NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10
+gpu-titan-rtx	TITAN RTX	NVIDIA TITAN RTX, host thread on one core of an Intel Core i9-10980XE
+gpu-rtx-2000e-ada	RTX 2000E Ada	NVIDIA RTX 2000E Ada Generation, host thread on one core of an AMD Ryzen 9 9950X3D
