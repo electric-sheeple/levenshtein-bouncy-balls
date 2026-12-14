@@ -1,7 +1,11 @@
 # The two forms alone
 
-[`levenshtein.cpp`](../levenshtein.cpp) holds two placements of the algorithm and selects one by the backend of the build.
-`forms/` holds each placement alone, as `levenshtein.cpp` has it.
+[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one by the backend of the build.
+It is a point of integration: 94 of its 620 lines of code serve both placements.
+`forms/` holds each placement alone, as `levenshtein.cpp` has it. The two files are the starting points of further work.
+
+- `forms/blocks_across_lanes.cpp` is a GPU program written with alpaka. It runs on a CPU, and it is slow there.
+- `forms/patterns_across_lanes.cpp` is a CPU program written with alpaka. It does not run on a GPU.
 
 | File | Placement | Lines of code |
 | --- | --- | ---: |
@@ -35,3 +39,8 @@ Times are µs for one list, for `words` and for `letters`, with the method of th
 - Patterns across lanes on a GPU: the build for CUDA ends with a warning. The kernel calls a function that exists for the host only.
   The device code then has no scan, and the check of the distances fails.
   The scans read tables in containers of the host, and they select their instances through tables of function pointers.
+
+## The open question
+
+The two placements use different concepts: one puts the blocks of a pattern across the lanes, the other the patterns of a text.
+One program for both devices needs one algorithm that serves both, or one statement that expresses both placements.

@@ -7,8 +7,9 @@
 - Task: the exact byte Levenshtein distances of all 2,556 pairs of 72 words.
 - Input: [`levenshtein/levenshtein-words.txt`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/levenshtein-words.txt) of bddicken/languages.
 - Interface: one call of `distances(char** words, int count)` for each list, the C interface of that benchmark.
-- Program: [`levenshtein.cpp`](levenshtein.cpp) with [alpaka](https://github.com/electric-sheeple/alpaka/tree/9f3669b224c132b6a12b7beac14e83178ac1ef8d). One source is the entry of both races. The backend of the build places the algorithm.
+- Program: [`levenshtein.cpp`](levenshtein.cpp) with [alpaka](https://github.com/electric-sheeple/alpaka/tree/9f3669b224c132b6a12b7beac14e83178ac1ef8d). It joins two placements of the algorithm in one file, and the backend of the build selects one. It is the entry of both races.
 - Size: 620 lines of code. 94 lines serve both placements, 156 the GPU placement and 370 the CPU placement.
+- [`forms/`](forms) holds each placement alone. The GPU placement runs on a CPU, 14 to 32 times slower than the CPU placement. The CPU placement does not run on a GPU. [forms.md](docs/forms.md) has the times.
 - The two placements follow two other entries: can1357 on a CPU (329 lines) and SandSnip3r on a GPU (773 lines). [algorithm.md](docs/algorithm.md#sources-of-the-design) states what the program takes and what it adds.
 - CPU race: each entry runs on one thread of one core.
 - GPU race: each entry runs on one GPU with one host thread.
