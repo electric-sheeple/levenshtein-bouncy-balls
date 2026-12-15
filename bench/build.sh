@@ -58,6 +58,9 @@ library() {
         echo "The build of $name failed. The log is $out/$name.log." >&2
         exit 1
     fi
+    if [[ $name == levenshtein ]]; then
+        cp "$out/$name"/liblevenshtein_alpaka_*.so "$out/" 2>/dev/null || true
+    fi
     local archive=$out/$name/liblevenshtein.a
     if [[ $name != levenshtein ]]; then
         objcopy --redefine-sym distances="${name}_list" "$archive" "$out/$name.a"

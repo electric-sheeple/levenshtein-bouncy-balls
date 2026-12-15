@@ -51,7 +51,8 @@ To use sources in another directory, give that directory in `LEV_THIRD_PARTY`, o
 
 ## Check the program
 
-[`CMakeLists.txt`](../CMakeLists.txt) builds the library `levenshtein` and the program `check`.
+[`CMakeLists.txt`](../CMakeLists.txt) builds the runtime dispatcher library `levenshtein`, one shared library for each CMake-enabled Alpaka API, and the program `check`.
+`check --list` prints the compiled backend triples, and `check --backend api:deviceKind:executor [word list]` selects one. Without `--backend`, `LEV_ALPAKA_BACKEND` or the first compiled backend is used.
 `check` compares every distance with the scalar Wagner–Fischer recurrence.
 State the compilers. The CUDA build needs a GCC 15 host compiler.
 
@@ -59,13 +60,14 @@ State the compilers. The CUDA build needs a GCC 15 host compiler.
 words=third_party/languages/levenshtein/levenshtein-words.txt
 CC=clang-22 CXX=clang++-22 cmake -S . -B build/serial -DCMAKE_BUILD_TYPE=Release -Dalpaka_DEP_OMP=OFF
 cmake --build build/serial
-build/serial/check "$words"
+build/serial/check --backend host:cpu:cpuSerial "$words"
 
 CC=gcc-15 CXX=g++-15 cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES=121 \
-    -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF
+    -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF
 cmake --build build/cuda
-build/cuda/check "$words"
+build/cuda/check --list
+build/cuda/check --backend cuda:nvidiaGpu:gpuCuda "$words"
 ```
 
 Without `-Dalpaka_DEP_OMP=OFF`, the CPU build uses the OpenMP executor of alpaka.

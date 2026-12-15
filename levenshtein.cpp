@@ -18,12 +18,15 @@
  * The alpaka options select the backend. For a GPU: -Dalpaka_DEP_CUDA=ON -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF.
  * The races, their harness and the results: https://github.com/electric-sheeple/levenshtein-bouncy-balls
  */
+#include "backend.hpp"
+
 #include <alpaka/alpaka.hpp>
 #include <alpaka/intrinsic.hpp>
 #include <alpaka/onAcc/warp.hpp>
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -32,8 +35,10 @@
 #include <new>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,11 +51,13 @@ using Byte = unsigned char;
 using Index = std::uint32_t;
 using Size = std::size_t;
 
-/// The first backend that the build enables: a device specification and an executor.
-constexpr auto backend = std::get<0>(onHost::allBackends(onHost::enabledDeviceSpecs, exec::enabledExecutors));
-constexpr auto executor = getExecutor(backend);
-/// The placement of the two dimensions. A CPU puts the patterns across its lanes, every other device the blocks.
-constexpr bool blocks_across_lanes = !(getApi(backend) == api::host);
+/// The device specifications and backends of the Alpaka API compiled into this library.
+constexpr auto usedApi = api::ALPAKA_USE_API{};
+constexpr auto deviceSpecs = alpaka::meta::filter(
+    [](auto const& spec) constexpr
+    { return std::is_same_v<ALPAKA_TYPEOF(getApi(spec)), ALPAKA_TYPEOF(usedApi)>; },
+    onHost::enabledDeviceSpecs);
+constexpr auto backends = onHost::allBackends(deviceSpecs, exec::enabledExecutors);
 
 constexpr Size pairs(Size count) { return count * (count - 1) / 2; }
 
@@ -333,7 +340,9 @@ struct Compare {
 
 /// Pack the words for the device, compare all their pairs in one kernel and copy the scores.
 /// The device gets every word: a preparation on the host costs more time than the pairs that it removes.
+template<std::size_t BackendIndex>
 void all_pairs(alpaka::concepts::Executor auto executor, char** input, Index count, long* output) {
+    constexpr auto backend = std::get<BackendIndex>(backends);
     static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
     static auto queue = device.makeQueue();
     static const Index lanes = device.getDeviceProperties().warpSize;
@@ -857,6 +866,7 @@ struct Scan {
     }
 };
 
+template<std::size_t BackendIndex>
 void all_pairs(alpaka::concepts::Executor auto executor, char** input, Size count, long* output) {
     const Triangle result{count, output};
     std::vector<Word> words;
@@ -877,6 +887,7 @@ void all_pairs(alpaka::concepts::Executor auto executor, char** input, Size coun
         bands.emplace_back(Words{first, last}, alphabet);
         first = last;
     }
+    constexpr auto backend = std::get<BackendIndex>(backends);
     static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
     static auto queue = device.makeQueue(queueKind::blocking);
     const Work work{rest, bands, result};
@@ -885,21 +896,103 @@ void all_pairs(alpaka::concepts::Executor auto executor, char** input, Size coun
 
 } // namespace packs
 
-} // namespace
+std::string lowerFirst(std::string value) {
+    if (!value.empty() && value.front() >= 'A' && value.front() <= 'Z')
+        value.front() = char(value.front() - 'A' + 'a');
+    return value;
+}
 
-// The result of bddicken/languages. The caller frees the distance array first, then the result.
-struct distances_result_t {
-    long* distances;
-    int count;
+template<std::size_t BackendIndex>
+std::string backendName() {
+    constexpr auto backend = std::get<BackendIndex>(backends);
+    const auto spec = onHost::DeviceSpec{backend};
+    return lowerFirst(std::string(onHost::getName(spec.getApi()))) + ":"
+        + lowerFirst(std::string(onHost::getName(spec.getDeviceKind()))) + ":"
+        + lowerFirst(std::string(onHost::getName(getExecutor(backend))));
+}
+
+using ComputeFn = void (*)(char**, int, long*);
+
+template<std::size_t BackendIndex>
+void computeFor(char** input, int count, long* result) {
+    constexpr auto backend = std::get<BackendIndex>(backends);
+    constexpr auto executor = getExecutor(backend);
+    if constexpr (getApi(backend) == api::host)
+        packs::all_pairs<BackendIndex>(executor, input, static_cast<Size>(count), result);
+    else
+        warps::all_pairs<BackendIndex>(executor, input, static_cast<Index>(count), result);
+}
+
+template<std::size_t BackendIndex>
+bool availableFor() noexcept {
+    try {
+        constexpr auto backend = std::get<BackendIndex>(backends);
+        auto selector = onHost::makeDeviceSelector(backend);
+        if (!selector.isAvailable()) return false;
+        auto device = selector.makeDevice(0);
+        auto probe = onHost::alloc<std::uint8_t>(device, Size{1});
+        alpaka::unused(probe);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+struct BackendEntry {
+    std::string name;
+    ComputeFn compute;
+    bool (*available)() noexcept;
 };
 
-extern "C" distances_result_t* distances(char** words, int count) noexcept {
-    const int pairs = count * (count - 1) / 2;
+template<std::size_t BackendIndex>
+BackendEntry makeEntry() {
+    return {backendName<BackendIndex>(), &computeFor<BackendIndex>, &availableFor<BackendIndex>};
+}
+
+template<std::size_t... BackendIndex>
+std::vector<BackendEntry> makeRegistry(std::index_sequence<BackendIndex...>) {
+    return {makeEntry<BackendIndex>()...};
+}
+
+std::vector<BackendEntry> const& registry() {
+    static auto const entries = makeRegistry(
+        std::make_index_sequence<std::tuple_size_v<std::remove_cvref_t<decltype(backends)>>>{});
+    return entries;
+}
+
+} // namespace
+
+extern "C" int lev_alpaka_backend_count() noexcept {
+    return static_cast<int>(registry().size());
+}
+
+extern "C" char const* lev_alpaka_backend_name(int index) noexcept {
+    if (index < 0 || static_cast<std::size_t>(index) >= registry().size()) return nullptr;
+    return registry()[static_cast<std::size_t>(index)].name.c_str();
+}
+
+extern "C" int lev_alpaka_backend_available(int index) noexcept {
+    if (index < 0 || static_cast<std::size_t>(index) >= registry().size()) return 0;
+    return registry()[static_cast<std::size_t>(index)].available() ? 1 : 0;
+}
+
+extern "C" distances_result_t* lev_alpaka_compute(int index, char** words, int count) noexcept {
+    if (index < 0 || static_cast<std::size_t>(index) >= registry().size()) return nullptr;
+    if (count < 0 || (count && !words)) return nullptr;
+    Index const pairs = Index(count) * Index(count - 1) / 2;
+    if (pairs > INT_MAX || pairs > SIZE_MAX / sizeof(long)) return nullptr;
     auto* result = static_cast<distances_result_t*>(std::malloc(sizeof(distances_result_t)));
-    *result = {static_cast<long*>(std::malloc(sizeof(long) * pairs)), pairs};
-    if (pairs == 0) return result;
-    // The backend of the build decides which dimension of the algorithm goes across its lanes.
-    if constexpr (blocks_across_lanes) warps::all_pairs(executor, words, static_cast<Index>(count), result->distances);
-    else packs::all_pairs(executor, words, static_cast<Size>(count), result->distances);
-    return result;
+    if (!result) return nullptr;
+    *result = {static_cast<long*>(std::malloc(pairs * sizeof(long))), int(pairs)};
+    if (!pairs) return result;
+    if (result->distances) {
+        try {
+            registry()[static_cast<std::size_t>(index)].compute(words, count, result->distances);
+            return result;
+        } catch (...) {
+            std::free(result->distances);
+        }
+    }
+    std::free(result);
+    return nullptr;
 }

@@ -1,7 +1,7 @@
 # Algorithm
 
 [`levenshtein.cpp`](../levenshtein.cpp) is one program for a GPU and for a CPU.
-The backend of the build decides how the program places the algorithm on the hardware.
+The backend selected at runtime decides how the program places the algorithm on the hardware.
 
 ## The block update
 
@@ -160,8 +160,8 @@ A line of code is a line that is not blank and not a comment.
 | bitemyapp, `src/` | CPU | 2,117 |
 | eliancode, `lev_cpu.cpp`, `lev_cpu.h` and `gen_cpu_kernels.py` | CPU | 549 |
 
-The shared part holds the block update with its two types, the order of the result, the selection of the backend and the C function.
-A GPU build compiles the shared part and the GPU placement. A CPU build compiles the shared part and the CPU placement.
+The shared part holds the block update with its two types, the order of the result, the backend registry and the C function.
+`levenshtein.cpp` builds one shared library per CMake-enabled Alpaka API. The host API library uses the CPU placement; the other API libraries use the GPU placement. The dispatcher selects one backend tuple at runtime.
 `levenshtein.cpp` uses alpaka for its packs, its kernels and its backends.
 The other four programs state their vector code or their CUDA code themselves.
 [`bench/fetch.sh`](../bench/fetch.sh) names the revision of each program.
