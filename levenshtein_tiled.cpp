@@ -49,6 +49,10 @@ inline auto makeFrameSpec(auto const& device, Index count, auto executor) {
         Index const maxThreads = std::max(Index{1}, Index(props.maxThreadsPerBlock));
         frameWidth = std::clamp(count / (workers * blocksPerMultiProcessor), Index{1}, maxThreads);
         if (frameWidth >= warpSize) frameWidth = (frameWidth / warpSize) * warpSize;
+        if (onHost::getName(device.getApi()) == "OneApi") {
+            frameWidth = ((frameWidth + warpSize - 1) / warpSize) * warpSize;
+            frameWidth = std::min(frameWidth, maxThreads);
+        }
     }
     Index const frames = divCeil(count, frameWidth);
     return onHost::FrameSpec{Vec{frames}, Vec{frameWidth}, executor};

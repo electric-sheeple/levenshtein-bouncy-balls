@@ -256,7 +256,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE int differences(Acc auto const& acc, Packed patte
     // The pattern bytes of this lane and of the lanes below it. A lane below the pattern has none.
     const Index first = alpaka::math::min(start + lane * width, pattern.length);
     const Index remaining = pattern.length - first;
-    constexpr bool direct = lanes <= 32;
+    constexpr bool direct = lanes <= 32 && !std::is_same_v<ALPAKA_TYPEOF(acc.getDeviceKind()), deviceKind::IntelGpu>;
     constexpr auto dims = CVec<std::uint32_t, direct ? T_Alphabet : 32u,
                                static_cast<std::uint32_t>(max_warps_per_block * lanes)>{};
     auto masks = onAcc::declareSharedMdArray<Bits, uniqueId()>(acc, dims);
@@ -369,10 +369,26 @@ auto& persistent(Size size, auto&& allocate) {
     return buffer;
 }
 
+ALPAKA_FN_ACC ALPAKA_FN_INLINE std::uint64_t integerSqrt(std::uint64_t value) {
+    std::uint64_t result = 0;
+    std::uint64_t bit = std::uint64_t{1} << 62;
+    while (bit > value) bit >>= 2;
+    while (bit != 0) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else {
+            result >>= 1;
+        }
+        bit >>= 2;
+    }
+    return result;
+}
+
 /// The pair a < b of the given rank in the order (0,1), (0,2), (1,2), (0,3), … .
 ALPAKA_FN_ACC ALPAKA_FN_INLINE std::pair<Index, Index> unrank(Index rank) {
-    // b(b − 1)/2 ≤ rank < b(b + 1)/2. The square root leaves two candidates for b.
-    Index b = static_cast<Index>(alpaka::math::sqrt(2.0 * rank)) + 1;
+    // b(b − 1)/2 ≤ rank < b(b + 1)/2. The integer square root avoids device fp64.
+    Index b = static_cast<Index>(integerSqrt(std::uint64_t{2} * rank)) + 1;
     if (Size{b} * (b - 1) / 2 > rank) --b;
     return {rank - b * (b - 1) / 2, b};
 }
