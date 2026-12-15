@@ -3,45 +3,108 @@
 [`multicore.cpp`](../multicore.cpp) is an independent CPU entry, not a replacement for the
 [one-thread and GPU references](forms.md). It uses the same C interface, result order and
 [bit update](algorithm.md#the-block-update). It has no thread pool of its own.
-The build selects the alpaka executor. With one worker the same tiles run in sequence.
+The build selects the alpaka executor. One worker runs the same algorithm with larger tiles.
 
-## Ryzen 9 9950X3D
+## Results on three CPUs
 
-On the 72-word input, the new entry took **12.2 µs on 16 physical cores**, versus 21.7 µs
-for eliancode and 46.5 µs for the original CPU form with the OpenMP executor. The new entry
-was faster than both at every thread count from 1 to 16, also on the random-letter input.
-These results are for this processor and the placement below, not a claim about other CPUs.
+On the 72-word input the new entry beat the fastest measured multicore reference on
+each machine. The two x86 CPUs use the same code and settings. The GB10 CPU uses a
+different SIMD layout, and **which cores take the first tiles** matters more than adding
+ten more workers.
 
-[Run medians](../results/multicore/ryzen-9950x3d) in µs per list, Clang 22.1.2.
-Each numbered file uses CPUs 0 through N−1, one thread per physical core. The table shows
-the median of three run medians on the original words. The control calls the new entry again.
+[Run medians](../results/multicore/a2c70f1) for revision `a2c70f1`, in µs per list.
+Each row reports the median of three run medians, not the best pass or the best repeat.
+The control calls the new entry again. The original CPU form also uses the OpenMP
+executor. eliancode requires x86 assembly. These are comparisons with the measured
+entries, not a proof of an optimum for arbitrary inputs or machines.
 
-| Threads | New | Control | Original CPU form | eliancode |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 81.76 | 81.78 | 94.01 | 152.62 |
-| 2 | 42.53 | 42.70 | 64.83 | 80.59 |
-| 4 | 23.06 | 22.91 | 45.18 | 42.48 |
-| 8 | 12.63 | 12.62 | 33.91 | 24.12 |
-| 12 | 13.69 | 13.90 | 44.18 | 22.69 |
-| 14 | 11.99 | 11.71 | 44.72 | 23.88 |
-| 16 | 12.21 | 12.09 | 46.47 | 21.68 |
+| CPU | Workers | New | Control | Original CPU form | eliancode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ryzen 9 9950X3D | 1 | 73.66 | 73.96 | 94.68 | 152.87 |
+| | 4 | 21.78 | 21.59 | 45.52 | 42.49 |
+| | 8 | 12.52 | 12.49 | 34.06 | 24.35 |
+| | 16 | **11.68** | 11.63 | 47.09 | 21.57 |
+| Core i9-10980XE | 1 | 177.86 | 177.31 | 219.83 | 198.01 |
+| | 4 | 58.43 | 58.06 | 123.64 | 60.21 |
+| | 8 | 41.20 | 40.33 | 94.18 | 45.89 |
+| | 15 | **25.83** | 25.19 | 85.55 | 40.81 |
+| | 16 | 25.89 | 25.32 | 85.67 | 40.85 |
+| GB10, Cortex-X925 | 1 | 258.02 | 258.29 | 259.55 | — |
+| | 5 | 59.74 | 59.76 | 79.04 | — |
+| | 10 | 35.82 | 35.86 | 66.91 | — |
+| GB10, mixed, CPU number order | 20 | 45.22 | 45.02 | 109.02 | — |
+| GB10, mixed, X925 first | 20 | **34.99** | 34.91 | 97.09 | — |
 
-The smallest median was at 14 threads, but its lead over 16 was smaller than its gap to the
-control. A repeat gave 13.18 µs at 14 and 12.07 µs at 16. The fastest eliancode median in
-the original sweep was 20.04 µs at 13 threads.
+The numbered files are the primary runs, with `20-x925-first.tsv` for the last row.
+`*-repeat.tsv` files are independent repeats. In `1-serial.tsv` the two sources are
+`multicore.cpp` and `levenshtein.cpp`, both built with the serial executor instead
+of a one-worker OpenMP team. The compiler was Clang 22.1.2 on Ryzen and 22.1.8 on
+Intel and GB10. No accepted run incurred CPU quota throttling.
 
-**Placement matters.** CPUs 0–7 share one L3 cache and 8–15 another. Eight workers on either
-group took 12.63 and 12.67 µs respectively. Four on each group took 17.02 µs with the same
-binary and thread count. This locates a penalty at the level of worker placement; it does
-not isolate the cost of the task counter, output writes or the OpenMP barrier. Even with
-the process restricted to CPUs 0–15, leaving workers unbound gave 38.74 µs at 16 threads
-and 46.21 µs for the control. Use the binding settings in [Reproduce](#reproduce).
+### Ryzen 9 9950X3D
 
-### Changes to the algorithm
+[Results](../results/multicore/a2c70f1/ryzen-9950x3d) for 1–16 physical cores, CPUs 0 through
+N−1. The new entry was faster than both references at every count on both words and random
+letters. The fastest eliancode median on words was 19.99 µs at 12 and 13 workers. Its
+times varied sharply around 9–11 workers; the `*-window.tsv` runs revisit that region and
+the high end. At 16 workers the new entry took 11.68, 12.32 and 11.31 µs in the three runs
+of the comparison. The differences among the fastest thread counts are small by that standard.
 
-The `*-steps.tsv` files compare revisions of `multicore.cpp` built with the same flags
-and timed in separate processes by the same driver. These are separate runs from the table
-above. Each row includes the preceding changes.
+CPUs 0–7 share one L3 cache and 8–15 another. Eight workers on either group took 12.52
+and 12.26 µs respectively. Four on each took 16.10 µs with the same binary and thread
+count. This locates a penalty at the level of worker placement; it does not isolate
+the cost of the task counter, output writes or the OpenMP barrier. In the
+[previous experiment](../results/multicore/ryzen-9950x3d) (`020cb58`), even with the process
+restricted to CPUs 0–15, leaving workers unbound gave 38.74 µs against 12.21 µs bound.
+
+### Core i9-10980XE
+
+[Results](../results/multicore/a2c70f1/i9-10980xe) for 1–16 physical cores. The container
+quota was 16 CPUs. Use the first N CPUs of `0-4,6-9,11-17`, excluding two busy cores
+and all SMT siblings. The fastest eliancode time on words was 38.94 µs at 10 workers.
+The new entry took about 26 µs at both 15 and 16 workers. Repeats gave 25.50 and 27.20 µs;
+the measurements do not identify a unique best count.
+
+At three workers the 73.79 versus 73.83 µs difference is smaller than the control gap.
+Four and five are close too. At 14 the new entry and its control differed by 4.32 µs
+in the first comparison, and both were slower on a repeat. Do not infer a scheduling
+threshold from that point.
+
+The random-letter list has the same lengths but none of the 26 uniform words.
+At 16 workers that raised the new entry's time from 25.89 to 31.13 µs. It still
+beat eliancode (40.21 µs) on that input.
+
+### GB10 CPU
+
+[Results](../results/multicore/a2c70f1/gb10) for two groups of five Cortex-X925 cores
+(CPUs 5–9 and 15–19) and two groups of five Cortex-A725 cores (0–4 and 10–14).
+One worker used CPU 18, two through five used the last N CPUs, and six through ten
+added X925 cores from CPU 9 down. The raw headers give each mask.
+
+- Ten X925 cores took 35.82 µs. Ten A725 cores took 88.30 µs. Five of each on CPUs
+  0–9 took 52.21 µs. The same worker count does not describe the same machine.
+- With all 20 cores, the first workers get the long circular comparisons. In CPU number
+  order the first five workers land on A725 cores. Binding X925 cores first cut the time
+  from 45.22 to 34.99 µs. Repeats gave 45.04 and 34.93 µs. In the `*-ordered-sweep.tsv`
+  files, adding one to five A725 cores to the ten X925 cores actually slowed the program
+  down. At 16–18 and 20 workers the medians were within 0.05 µs of each other.
+- With one X925 worker, the difference from the original form is less than 1%.
+  On random letters the order reverses: 320.02 µs for the new entry and 318.70 µs
+  for the original. The large gains on this CPU come from distributing the work.
+
+### What changed between revisions?
+
+On one worker, revision `020cb58` took 81.76 µs on Ryzen, 211.28 on Intel and 322.99
+on GB10. The Intel and GB10 `*-before.tsv` files and the previous Ryzen results
+record those separate comparisons. The new revision amortizes mask preparation across
+more texts when few workers are available. On GB10 it also changes the pack width,
+the bounds and mask ownership. On ten X925 cores this lowered 40.03 to 35.82 µs.
+It did **not** improve all placements: on 20 cores in CPU number order the old
+revision took 44.08 µs, versus 45.22 µs now.
+
+The earlier [Ryzen step measurements](../results/multicore/ryzen-9950x3d) (`*-steps.tsv`)
+compare revisions built with the same flags and timed in separate processes by the same
+driver. These are separate runs from the table above. Each row includes the preceding changes.
 
 | Change | Revision | 1 thread | 8 threads | 16 threads |
 | --- | --- | ---: | ---: | ---: |
@@ -59,20 +122,37 @@ attribute the gain to one of them alone.
 The host reads the lengths, separates the uniform words, sorts the others by decreasing length
 and lists tiles of pairs. There is one blocking launch. Each alpaka block starts with a different
 tile, then claims further tiles with `onAcc::atomicAdd`. The longest comparisons come first.
-The host reverses every other group of as many tiles as there are workers. This can separate
-similar jobs that straddle two groups without sorting the tiles by an estimated cost. The
-groups impose no barrier: workers always claim the next available tile.
+With four or more native 64-bit lanes, the host reverses every other group of as many tiles
+as there are workers. This can separate similar jobs that straddle two groups without sorting
+by estimated cost. The groups impose no barrier: workers always claim the next available tile.
+On the GB10 the workers take the tiles in list order.
 
-Each tile builds its own match masks. There is no global alphabet, table construction barrier
-or result merge. A worker retains scratch space, but rebuilds every mask it reads from the current
-input. For a compact range of text bytes on a wide SIMD machine, a comparison of 64 pattern
-bytes produces a whole mask with `SimdMask::toBits()`. Otherwise the worker sets one bit per byte.
+A worker builds match masks locally. There is no global alphabet, table construction barrier
+or result merge. For a compact range of text bytes on a wide SIMD machine, a comparison of
+64 pattern bytes produces a whole mask with `SimdMask::toBits()`. For a wider range it can
+pay to find the pattern byte range too and zero the nonoverlapping rows in bulk. Otherwise
+the worker sets one bit per byte.
+
+Two forms of reuse trade off mask preparation against the length of the longest job:
+
+- Group several texts that use the same patterns. With one worker a full pack can take all
+  its texts at once. With more workers the host limits the total text bytes per tile.
+  A full pack of long patterns takes up to 640 bytes with 2–8 workers, 384 above that.
+  One longer text still gets a tile. Short patterns have a separate budget because they
+  can fit multiple patterns in one lane.
+- On a two-lane CPU with one or two workers, retain the last small group of long patterns
+  across tiles. Append copies of the first three patterns to each row so a four-lane
+  load can cross the wrap. A later rectangle can use the unwrapped prefix of the same
+  table. This costs a larger table covering all possible input bytes, so it only pays
+  when several tiles are likely to reuse it. Storage survives between calls; the key
+  identifying valid contents lives only for one worker in one launch.
 
 The tiles partition the pairs:
 
 - A word of one repeated byte uses the [closed form](algorithm.md#the-cpu-placement). For two
-  such words, the earlier one in the partition is the pattern. Wide packs count matches by run
-  so that leading runs write separate output rows. Narrow packs make one histogram per text.
+  such words, the earlier one in the partition is the pattern. Multiple workers with wide
+  packs count matches by run so that leading runs write separate output rows. Narrow packs
+  and a lone worker with many runs make one histogram per text.
 - Patterns of at most 64 bytes share the lanes of independent registers. Several texts can
   reuse a tile's masks. Each text writes only its pairs with later patterns in the sorted list.
 - Longer words form groups of up to four adjacent block counts. Within a group of size n,
@@ -128,9 +208,19 @@ by y−1, where y is the horizontal difference at the stripe boundary. The last 
 still hold these differences. Adding 1−y for each tick undoes the change; the two stored
 carry bits, [y ≤ 0] and [y = −1], sum to exactly 1−y.
 
-On a narrow CPU, the regular long-pattern scan uses the same active row bounds as the
-two-text scan, with the upper bound max(m,n). It overlaps five text columns inside a section.
+## What changes on a two-lane CPU?
+
+A four-lane alpaka pack spans **two** native registers. It holds four independent patterns,
+not two stripes of two patterns. A section overlaps two adjacent text columns and updates
+the active row bounds every 20 bytes, leaving at most one byte outside the bounded scan.
 The ordinary loop over blocks also handles patterns taller than the fixed-size instances.
+
+The narrow scan can profit from a tighter bound. Let *m* and *n* be the pattern and text
+lengths, and *S(i,j) = i + j − distance(i,j)*. Completing a path from *(i,j)* by substitutions
+and the necessary length change gives a total cost of at most *max(m + j, n + i) − S(i,j)*.
+Probe a complete block near the diagonal leading to the final cell. Subtract the smallest
+guaranteed improvement across the pack from the original upper bound *max(m,n)*. The wide
+two-text scan keeps the original bound and avoids the extra population counts.
 
 ## Reproduce
 
@@ -148,6 +238,17 @@ OMP_NUM_THREADS=4 build/tiles/check "$words"
 bench/build.sh multicore
 OMP_NUM_THREADS=4 OMP_DYNAMIC=false OMP_PLACES=cores OMP_PROC_BIND=close \
     taskset -c 0-3 build/multicore/compare "$words"
+```
+
+On the GB10, the following gives the long first tiles to the X925 cores.
+For the ordered sweep, take the first N places below and restrict the process to
+exactly those CPUs. Use `OMP_DISPLAY_AFFINITY=true` without the word list to check
+the binding separately from the timing.
+
+```bash
+places='{15},{16},{17},{18},{19},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{0},{1},{2},{3},{4}'
+OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PLACES="$places" OMP_PROC_BIND=close \
+    taskset -c 0-19 build/multicore/compare "$words"
 ```
 
 Without a word list, the driver runs only the boundary checks. The timed entries are
