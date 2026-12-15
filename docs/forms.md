@@ -44,3 +44,84 @@ Times are µs for one list, for `words` and for `letters`, with the method of th
 
 The two placements use different concepts: one puts the blocks of a pattern across the lanes, the other the patterns of a text.
 One program for both devices needs one algorithm that serves both, or one statement that expresses both placements.
+
+## Starting from the GPU form (A2)
+
+The [first comparison](../results/route-a2/start.tsv) changes only the OpenMP
+block schedule. The original assigns contiguous ranks; the first 36 ranks are
+all the 750 × 750 pairs. Letting workers claim the next pair took the words
+list from 1,838 to 275 µs on Ryzen and from 3,696 to 547 µs on the i9 (16
+workers), and from 2,270 to 473 µs on ten X925s. Each CPU warp still had one lane.
+
+- CPU: two sweeps in opposite orders, three run medians each, candidate and
+  duplicate control. At 16 workers both versions used `OMP_WAIT_POLICY=passive`
+  to avoid container throttling. On the mixed GB10, the static control varied
+  between 2 and 3 ms.
+- GPU: the executor ignores the OpenMP schedule. Four interleaved sweeps
+  with other loop variants, two link orders, after a 1.25 s warm-up per input.
+  The two entries differed by at most 1.1% on words.
+- `LEV_ALPAKA_ONLY=1 bench/build.sh gpu -DLEV_SOURCE=forms/blocks_across_lanes.cpp`
+  builds the GPU reference and its control without the other race entries.
+
+### One diagonal wavefront on both devices
+
+[A2](../experiments/route_a2.cpp) still puts consecutive blocks of **one pattern**
+in the lanes. One GPU block runs exactly one warp. CPU workers claim up to 96 strided
+jobs, reuse masks across pairs and keep the longer word as the pattern.
+One worker and a team run the same code, with up to two independent scans per worker.
+
+[Time per list](../results/route-a2/compare.tsv), µs. GPU cells show words / random
+letters; CPU cells show words with OpenMP. Each number is the median of four rounds
+of three run medians. The file also has duplicate controls, serial builds and smaller teams.
+The 20-worker GB10 uses X925s first. No accepted run incurred CPU quota throttling.
+
+| Machine | GPU original | GPU A2 | A2, 1 worker | Workers | Team A2 | Team A1 | Team B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ryzen / Ada | 68.28 / 68.23 | 43.84 / 63.22 | 306.48 | 16 | 48.93 | 12.70 | 11.26 |
+| i9 / TITAN | 64.19 / 64.15 | 45.04 / 49.62 | 640.78 | 16 | 81.15 | 28.65 | 25.11 |
+| GB10 | 42.87 / 43.00 | 37.24 / 42.83 | 665.97 | 20 | 88.19 | 31.19 | 34.90 |
+
+A2 beats the original GPU form on words; [A1 and B](multicore.md) are faster on every CPU team.
+[Changing one choice at a time](../results/route-a2/choices.tsv) exposed a reversal:
+loading whole vectors and delaying masks instead of looking up each lane took
+360 → 307 µs on Ryzen and 890 → 648 on i9, but 661 → 706 on X925 (one worker).
+A2 uses panel fit (eight blocks in one native vector) as a tuning heuristic. The CPU probes
+use `delay` as their baseline; the GPU probes use an earlier one-warp build. Restoring
+the general warp index calculation, still at one warp per block, took Ada from 43.7 to 57.1 µs.
+Skipping the matrix for the 26 repeated-byte words helped all three GPUs.
+
+Of 466 nonblank, noncomment lines, 247 are shared, 57 GPU-only, 159 common to
+both CPU executors (including the probe switches) and 3 OpenMP-only. This is not a minimum.
+
+Use `LEV_COMPARE_ROUTES=a2 bench/build.sh gpu` or `LEV_COMPARE_ROUTES=a2 bench/build.sh multicore`
+(`a2-serial` for serial). Use the [CPU binding](multicore.md#reproduce) or the
+[GPU command](reproduce.md); the GPU comparison adds a checked 1.25 s warm-up per input.
+
+### Width or architecture?
+
+[Mask and overlap probes](../results/route-a2/width.tsv), µs on words, one worker.
+Each cell is **delayed masks / per-lane lookups**, with one scan unless noted.
+Same four-round statistic as above; the duplicate differs by at most 1.3%.
+The eight logical lanes stay fixed. Both x86 CPUs ran the **same binaries** for each
+`v*` build. The widths are those of the packed 64-bit adds in the eight-block loop.
+
+| Build | Ryzen | i9 | X925 |
+| --- | ---: | ---: | ---: |
+| 128-bit (`v4-128`, native on X925) | 686 / 637 | 1202 / 1143 | 706 / 649 |
+| 256-bit (`v4-256-r16`) | 535 / 504 | 747 / 875 | — |
+| 256-bit (`v4-256-r24`) | 483 / 506 | 707 / 883 | — |
+| 256-bit (`v4-256-r32`) | 475 / 506 | 693 / 889 | — |
+| Native, up to two scans | 307 / 356 | 643 / 886 | 642 / 625 |
+
+Both x86 CPUs favor lookups at 128 bits, like X925. At 256 bits, changing only
+Clang's register allocation limit (`-stress-regalloc`) flips Ryzen but not the i9.
+The four-tick delay loop contains 88, 44 and 24 vector instructions addressing
+the stack, respectively. These are static counts, not measured spills.
+Neither width alone nor an ARM/x86 split explains the result.
+Overlap is separate: on X925 two lookup scans beat one on a single core, but lose
+96 to 92 µs on ten cores. Keep the same defaults for both CPU executors.
+
+Use `LEV_COMPARE_ROUTES=a2-width LEV_A2_BUILD=v4-256-r16 bench/build.sh multicore`.
+Use `a2-width-reverse` on even rounds to reverse the link order and candidate list.
+`d` means delay, `g` per-lane lookup, `1/2` the scan limit; the control repeats `d1`.
+The narrow `v4` builds restrict the library's SIMD packs but retain AVX-512 code generation.

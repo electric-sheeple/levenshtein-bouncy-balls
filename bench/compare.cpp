@@ -43,6 +43,15 @@ int levenshtein_distance(const char*, const char*); // The two-row Wagner–Fisc
 #ifdef WITH_PATTERNS
 decltype(distances) patterns_list;
 #endif
+#ifdef WITH_BLOCKS
+decltype(distances) blocks_list;
+#endif
+#ifdef WITH_ROUTE_A1
+decltype(distances) route_a1_list;
+#endif
+#ifdef WITH_A2_WIDTH
+decltype(distances) g1_list, d2_list, g2_list;
+#endif
 #ifdef WITH_ROUTE_B
 decltype(distances) route_b_list;
 #endif
@@ -196,6 +205,13 @@ void measure(Input& input, std::string_view label, std::vector<Candidate> candid
     }
 #else
     for (auto& entry : candidates) input.run(entry.function);
+#ifdef WITH_BLOCKS
+    // Let GPU clocks settle before the short comparison of the two warp kernels.
+    const auto start = Clock::now();
+    do {
+        for (auto& entry : candidates) input.run(entry.function);
+    } while (Clock::now() - start < std::chrono::milliseconds(1250));
+#endif
     for (int run = 1; run <= 3; ++run) trials(input, label, run, candidates);
 #endif
 }
@@ -225,9 +241,23 @@ void compare(std::string_view label, Words& words) {
         throw std::invalid_argument("Supply at most 72 nonempty ASCII words of at most 768 bytes.");
 #endif
     measure(input, label, {
+#ifdef WITH_A2_WIDTH
+#ifdef REVERSE_A2
+        {"control", distances}, {"g2", g2_list}, {"d2", d2_list}, {"g1", g1_list}, {"d1", distances},
+#else
+        {"d1", distances}, {"g1", g1_list}, {"d2", d2_list}, {"g2", g2_list}, {"control", distances},
+#endif
+#else
         {"alpaka", distances}, {"alpaka-control", distances},
+#endif
 #ifdef WITH_PATTERNS
         {"patterns", patterns_list},
+#endif
+#ifdef WITH_BLOCKS
+        {"blocks", blocks_list},
+#endif
+#ifdef WITH_ROUTE_A1
+        {"route-a1", route_a1_list},
 #endif
 #ifdef WITH_ROUTE_B
         {"route-b", route_b_list},
@@ -263,9 +293,15 @@ void randomize(Words& words) {
         for (char& byte : word) byte = static_cast<char>('a' + rng() % 26);
 }
 
-/// Check the alpaka entry alone.
+/// Check the selected alpaka source, including all four policies in the A2 width probe.
 void check(Words words) {
-    Input{words}.run(distances);
+    Input input{words};
+    input.run(distances);
+#ifdef WITH_A2_WIDTH
+    input.run(g1_list);
+    input.run(d2_list);
+    input.run(g2_list);
+#endif
 }
 
 #ifdef RACE_GPU
