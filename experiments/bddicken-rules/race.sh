@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Time two_rows.cpp and the programs of bddicken/languages. Each entry runs in the runner of that benchmark.
 #
-# Usage: two_rows/race.sh <CPU> [run ms] [warm-up ms] > results/rows-<machine>.tsv
+# Usage: experiments/bddicken-rules/race.sh <CPU> [run ms] [warm-up ms] > results/rows-<machine>.tsv
 # The defaults are the defaults of run.sh of the benchmark: runs of 10,000 ms after a warm-up of 2,000 ms.
 #
 # Requirements:
@@ -21,7 +21,8 @@ set -euo pipefail
 core=${1:?Supply the CPU that runs the entries, for example 14.}
 run_ms=${2:-10000}
 warmup_ms=${3:-2000}
-root=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
 sources=${LEV_THIRD_PARTY:-$root/third_party}
 list=$sources/languages/levenshtein
 lib=$sources/languages/lib
@@ -52,7 +53,7 @@ has() {
 gcc-15 -O3 -I"$lib/c" -c "$lib/c/benchmark.c" -o benchmark.o
 gcc-15 -O3 -I"$lib/c" -I"$list/c" -c "$list/c/run.c" -o run.o
 cxx=${LEV_CXX:-g++-15}
-"$cxx" -march=native -std=c++23 -O3 -Ofast -DNDEBUG -I"$sources/alpaka/include" -c "$root/two_rows/two_rows.cpp"
+"$cxx" -march=native -std=c++23 -O3 -Ofast -DNDEBUG -I"$sources/alpaka/include" -c "$here/two_rows.cpp"
 "$cxx" two_rows.o benchmark.o run.o -o alpaka -lm
 entry alpaka ./alpaka
 # Check every distance of the entry against the scalar recurrence before the race.

@@ -7,7 +7,7 @@
  * and the blocks of a pattern stay in a loop. The texts go across the threads of the executor.
  *
  * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (516a0d29b)
- * Build: CMakeLists.txt of the repository with -DLEV_SOURCE=forms/patterns_across_lanes.cpp.
+ * Build: CMakeLists.txt of the repository with -DLEV_SOURCE=experiments/forms/patterns_across_lanes.cpp.
  */
 #include <alpaka/alpaka.hpp>
 #include <alpaka/intrinsic.hpp>

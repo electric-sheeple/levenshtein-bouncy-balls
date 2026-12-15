@@ -18,16 +18,12 @@
 #include <utility>
 #include <vector>
 
-#ifdef LEV_RUNTIME_BACKEND
-#include "backend.hpp"
-extern "C" distances_result_t* distances(char** words, int count) noexcept;
-#else
+// The C interface of bddicken/languages, as levenshtein.cpp defines it.
 struct distances_result_t {
     long* distances;
     int count;
 };
 extern "C" distances_result_t* distances(char** words, int count);
-#endif
 
 namespace {
 
@@ -244,67 +240,12 @@ void randomize(Words& words) {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::vector<std::string_view> args;
-#ifdef LEV_RUNTIME_BACKEND
-    bool list = false;
-    bool listAlgorithms = false;
-    std::string algorithm;
-    std::string selected;
-    for (int i = 1; i < argc; ++i) {
-        std::string_view arg{argv[i]};
-        if (arg == "--list") {
-            list = true;
-        } else if (arg == "--list-algorithms") {
-            listAlgorithms = true;
-        } else if (arg == "--algorithm") {
-            if (++i >= argc) throw std::invalid_argument("--algorithm requires a value.");
-            algorithm = argv[i];
-        } else if (arg == "--backend") {
-            if (++i >= argc) throw std::invalid_argument("--backend requires a value.");
-            selected = argv[i];
-        } else if (!arg.empty() && arg.front() == '-') {
-            throw std::invalid_argument("Unknown option: " + std::string(arg));
-        } else {
-            args.push_back(arg);
-        }
-    }
-
-    lev::initialize(argv[0]);
-    if (!lev::loadError().empty()) {
-        std::cerr << lev::loadError() << '\n';
-        return 1;
-    }
-    if (!algorithm.empty() && !lev::selectAlgorithm(algorithm)) {
-        std::cerr << "Unknown algorithm: " << algorithm << '\n';
-        return 1;
-    }
-    if (listAlgorithms) {
-        for (auto const& name : lev::algorithmNames()) std::cout << name << '\n';
-        return 0;
-    }
-    if (list) {
-        for (auto const& name : lev::backendNames()) std::cout << name << '\n';
-        return 0;
-    }
-    if (!selected.empty() && !lev::selectBackend(selected)) {
-        std::cerr << "Unknown backend: " << selected << '\n';
-        return 1;
-    }
-    if (lev::selectedBackend().empty()) {
-        std::cerr << "No Alpaka backend available or invalid backend selection\n";
-        return 1;
-    }
-#else
-    for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
-#endif
-
     check_boundaries();
     std::cout << "Boundary checks passed.\n";
-    if (args.empty()) return 0;
-    if (args.size() != 1) throw std::invalid_argument("Supply one word list.");
+    if (argc == 1) return 0;
+    if (argc != 2) throw std::invalid_argument("Supply one word list.");
 
-    std::string path{args.front()};
-    std::ifstream file(path);
+    std::ifstream file(argv[1]);
     Words words;
     for (std::string word; std::getline(file, word);)
         if (!word.empty()) words.push_back(word);
