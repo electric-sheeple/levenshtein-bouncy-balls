@@ -103,6 +103,25 @@ void check_boundaries() {
         while (word.size() < length) word.push_back(static_cast<char>('a' + random() % 3));
     }
     check(words);
+
+    // The end of the text matches all but a few rows of the first 192-row stripe.
+    // Draining a staggered scan must not turn these last deletions into substitutions.
+    for (int tail : {1, 2, 3, 4}) {
+        const std::string shared(192 - tail, 'x');
+        check({std::string(192 + 2 * tail, 'a') + shared, shared + std::string(192 + tail, 'b')});
+    }
+
+    // Mix six to nine blocks in circular packs. Some second stripes have only one live row.
+    // Revisit the same sizes with different masks after a wider batch on a disjoint alphabet.
+    for (int count : {5, 10, 5}) {
+        const int first = count == 5 ? 253 : 1;
+        Words batch{"", std::string(323, static_cast<char>(first + 2))};
+        for (int i = 0; i < count; ++i) {
+            auto& word = batch.emplace_back(321 + 64 * (i % 4), ' ');
+            for (char& byte : word) byte = static_cast<char>(first + random() % 3);
+        }
+        check(batch);
+    }
 }
 
 void verify(const Words& words) {

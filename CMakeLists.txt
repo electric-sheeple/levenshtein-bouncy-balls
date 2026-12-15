@@ -10,7 +10,7 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
-set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, or one of the two files in forms/")
+set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, multicore.cpp or a file in forms/")
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 
 add_library(levenshtein STATIC ${LEV_SOURCE})
