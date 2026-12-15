@@ -9,8 +9,10 @@ The build selects the alpaka executor. With one worker the same tiles run in seq
 
 The host reads the lengths, separates the uniform words, sorts the others by decreasing length
 and lists tiles of pairs. There is one blocking launch. Each alpaka block starts with a different
-tile, then claims further tiles with `onAcc::atomicAdd`. This puts the long comparisons at the
-front of one list rather than at the front of one worker's local range.
+tile, then claims further tiles with `onAcc::atomicAdd`. The longest comparisons come first.
+The host reverses every other group of as many tiles as there are workers. This can separate
+similar jobs that straddle two groups without sorting the tiles by an estimated cost. The
+groups impose no barrier: workers always claim the next available tile.
 
 Each tile builds its own match masks. There is no global alphabet, table construction barrier
 or result merge. A worker retains scratch space, but rebuilds every mask it reads from the current
@@ -52,12 +54,21 @@ When a tile needs at most two registers and two texts have equal length, advance
 in the same loop. They share the match masks, but not the columns. With narrower SIMD the
 same patterns already occupy more independent registers.
 
-## Two stripes in one register
+## Two ways to fill a register with long patterns
 
-With eight 64-bit lanes, a circular group of nine long words gives nine tiles of four pairs.
-Instead of leaving half the register idle or coupling the schedules of two texts, each tile
-splits the pattern blocks into two consecutive stripes. The lower lanes advance the first
-stripe at byte j. The upper lanes advance the second stripe at byte j−2. Within each stripe,
+With eight 64-bit lanes, each of nine long words in a circular group owns four pairs. When
+the words have equal length, two consecutive owners can advance together. For example, text
+0 compares with patterns 1–4 and text 1 with patterns 2–5. The tile builds masks for five
+patterns, not eight. Each update takes the first four lanes from the row for one text byte
+and the last four from the next pattern position in the row for the other text byte.
+The [active row bounds](algorithm.md#the-bounded-scan) apply to all eight lanes together.
+A section covers up to 48 text positions, including a partial section at the end.
+
+This gives four two-text tiles and one unpaired text. The same pairing applies to an odd
+group that fits in this layout, from six to sixteen blocks per word on a CPU with at least
+eight lanes. An unpaired half pack uses the other layout: each pattern is split into two
+consecutive stripes. The lower lanes advance the first stripe at byte j. The upper lanes
+advance the second stripe at byte j−2. Within each stripe,
 the carry travels down successive registers. Only the carry between stripes crosses lanes.
 A delay of two ticks lets the processor overlap independent columns.
 
@@ -68,10 +79,9 @@ by y−1, where y is the horizontal difference at the stripe boundary. The last 
 still hold these differences. Adding 1−y for each tick undoes the change; the two stored
 carry bits, [y ≤ 0] and [y = −1], sum to exactly 1−y.
 
-On a narrow CPU, full packs of long patterns instead use the
-[active row bounds](algorithm.md#the-bounded-scan) with the upper bound max(m,n).
-The scan overlaps five text columns inside a section. The ordinary loop over blocks
-also handles patterns taller than the fixed-size instances.
+On a narrow CPU, the regular long-pattern scan uses the same active row bounds as the
+two-text scan, with the upper bound max(m,n). It overlaps five text columns inside a section.
+The ordinary loop over blocks also handles patterns taller than the fixed-size instances.
 
 ## Reproduce
 
@@ -87,7 +97,8 @@ cmake --build build/tiles
 OMP_NUM_THREADS=4 build/tiles/check "$words"
 
 bench/build.sh multicore
-OMP_NUM_THREADS=4 taskset -c 0-3 build/multicore/compare "$words"
+OMP_NUM_THREADS=4 OMP_DYNAMIC=false OMP_PLACES=cores OMP_PROC_BIND=close \
+    taskset -c 0-3 build/multicore/compare "$words"
 ```
 
 Without a word list, the driver runs only the boundary checks. The timed entries are

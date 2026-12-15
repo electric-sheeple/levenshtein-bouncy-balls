@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The C interface of bddicken/languages, as levenshtein.cpp defines it.
@@ -130,6 +131,18 @@ void check_boundaries() {
     for (int tail : {-1, 0, 1})
         check({alternating, "c" + alternating.substr(1),
                std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
+
+    // Two circular owners share the masks for their overlapping pattern ranges.
+    // Include a wraparound, an unpaired owner, unused lanes and the last partial section.
+    for (const auto& [count, length] : {std::pair{9, 337}, {5, 383}, {3, 1024}}) {
+        Words group(count, std::string(length, ' '));
+        for (auto& word : group)
+            for (char& byte : word) byte = static_cast<char>(1 + random() % (count == 5 ? 255 : 3));
+        group.back() = group.front();
+        group[1] = group.front();
+        std::rotate(group[1].begin(), group[1].begin() + length / 2, group[1].end());
+        check(group);
+    }
 
     // Mix six to nine blocks in circular packs. Some second stripes have only one live row.
     // Revisit the same sizes with different masks after a wider batch on a disjoint alphabet.
