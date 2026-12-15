@@ -103,3 +103,20 @@ by a warm-up. The timer includes allocation, preparation, scheduling, computatio
 writes. The driver checks every distance of every pass against the C reference. Report the
 median of three run medians and the control on a quiet machine. Shared development runs
 are not race results.
+
+### Which comparisons isolate which change?
+
+- **Executor.** One worker in this race still uses the OpenMP build. To compare with the
+  [one-thread race](method.md), build that race twice, first with `bench/build.sh cpu`
+  and then with `bench/build.sh cpu -DLEV_SOURCE=multicore.cpp`. Save each result before
+  rebuilding and use the same physical core. Both builds use the serial executor.
+- **SIMD work.** Packing fewer lanes need not save time if the processor runs out of
+  independent columns. Compare unpacked patterns, guarded lanes alone and guarded lanes
+  with text interleaving at the same worker count. Compare the random letters separately:
+  the lengths stay fixed, but many more words need the general scan.
+- **Core layout.** Give N workers N physical cores, excluding their SMT siblings, and
+  stay within the CPU quota. On the two eight-core groups of the Ryzen, compare eight
+  workers within each group and then four in each. Also measure nine and ten workers:
+  for this list the [pinned eliancode scheduler](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_cpu.cpp#L475-L482)
+  splits the nine longest words into five tasks at nine workers and nine tasks at ten.
+  A change in the relative times alone does not establish a cache effect.
