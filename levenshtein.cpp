@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <limits>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -620,23 +621,28 @@ constexpr Size capacity(Size height) noexcept {
  * Each table row repeats its first lanes at the end, so a circular range of patterns is one contiguous load.
  */
 struct Band {
+    template<typename T>
+    using MaskBuffer = decltype(onHost::allocHost<T>(std::size_t{1}));
+
     Words members;
     Size height;
     Size pitch;       ///< The number of lanes in a table row.
     Bits letters = 0; ///< The union of the letters of the members.
     static constexpr unsigned short_lanes = lanes_of<std::uint32_t>;
-    std::vector<std::uint32_t> small; ///< The masks of patterns that fit in 32 bits.
-    std::vector<Bits> full;
+    std::optional<MaskBuffer<std::uint32_t>> small; ///< The masks of patterns that fit in 32 bits.
+    std::optional<MaskBuffer<Bits>> full;
 
     template<std::unsigned_integral T>
-    void prepare(std::vector<T>& masks, Size alphabet) {
+    MaskBuffer<T> prepare(Size alphabet) const {
         const Size rows = std::max<Size>(height, 1);
-        masks.resize(alphabet * rows * pitch);
+        auto masks = onHost::allocHost<T>(alphabet * rows * pitch);
+        std::fill_n(masks.data(), masks.getExtents().x(), T{0});
         for (Size i = 0; i < members.size(); ++i) mark(masks.data(), rows, pitch, i, members[i].bytes);
-        for (Size offset = 0; offset < masks.size(); offset += pitch) {
+        for (Size offset = 0; offset < masks.getExtents().x(); offset += pitch) {
             T* row = masks.data() + offset;
             std::copy_n(row, std::min(members.size(), pitch - members.size()), row + members.size());
         }
+        return masks;
     }
 
     Band(Words words, Size alphabet) : members(words), height(words.front().height()) {
@@ -645,15 +651,15 @@ struct Band {
         Size padding = capacity(height) - 1;
         if (height == 1) padding = std::min(padding, words.size() / 2 + native_width - 1);
         pitch = words.size() + padding;
-        if (height == 0) prepare(small, alphabet);
-        else prepare(full, alphabet);
+        if (height == 0) small.emplace(prepare<std::uint32_t>(alphabet));
+        else full.emplace(prepare<Bits>(alphabet));
 
         // A full register of short patterns can share the text loop with the 64-bit registers.
         if constexpr (wide) {
             if (height == 1 && words.size() > short_lanes && words[short_lanes - 1].size() <= 32) {
-                small.resize(alphabet * short_lanes);
+                small.emplace(onHost::allocHost<std::uint32_t>(alphabet * short_lanes));
                 for (Size row = 0; row < alphabet; ++row)
-                    std::copy_n(full.data() + row * pitch, short_lanes, small.data() + row * short_lanes);
+                    std::copy_n(full->data() + row * pitch, short_lanes, small->data() + row * short_lanes);
             }
         }
     }
@@ -690,7 +696,7 @@ struct Band {
         std::array<Changes<V>, Count / lanes> state;
         state.fill(Changes<V>::ascending());
         for (std::uint8_t c : text.bytes) {
-            if constexpr (Prefix) advance(prefix, load<Short>(small.data() + c * short_lanes), {});
+            if constexpr (Prefix) advance(prefix, load<Short>(small->data() + c * short_lanes), {});
             const T* row = table + c * pitch + start;
             each_index<Count / lanes>([&](Size k) ALPAKA_LAMBDA_INLINE {
                 advance(state[k], load<V>(row + k * lanes), {});
@@ -716,7 +722,7 @@ struct Band {
         if constexpr (Width > native_width) {
             if (n <= native_width) return packed<Height, native_width>(start, n, text, result);
         }
-        const std::array input{Stream{full.data() + start, text.bytes}};
+        const std::array input{Stream{full->data() + start, text.bytes}};
         const auto& state = scan<Height, Width>(input, pitch, members.front().size(), members.back().size());
         store(state, 0, start, n, text, result);
     }
@@ -727,7 +733,7 @@ struct Band {
         const auto& first = members[rank];
         const auto& second = members[rank + 1];
         const Size a = rank + 1, b = (rank + 2) % members.size();
-        const std::array input{Stream{full.data() + a, first.bytes}, Stream{full.data() + b, second.bytes}};
+        const std::array input{Stream{full->data() + a, first.bytes}, Stream{full->data() + b, second.bytes}};
         const auto& state = scan<Height, native_width>(input, pitch, first.size(), first.size());
         store(state, 0, a, following(rank), first, result);
         store(state, native_width / 2, b, following(rank + 1), second, result);
@@ -738,7 +744,7 @@ struct Band {
         using V = alpaka::Simd<Bits, native_width>;
         std::vector<Changes<V>> state(height, Changes<V>::ascending());
         for (std::uint8_t c : text.bytes) {
-            const Bits* row = full.data() + c * height * pitch + start;
+            const Bits* row = full->data() + c * height * pitch + start;
             Carry<V> carry{};
             for (Size h = 0; h < height; ++h) carry = advance(state[h], load<V>(row + h * pitch), carry);
         }
@@ -772,11 +778,11 @@ struct Band {
         }
         while (count != 0) {
             const Size n = std::min(capacity(Height), count);
-            if constexpr (Height == 0) flat(small.data(), start, n, text, result);
+            if constexpr (Height == 0) flat(small->data(), start, n, text, result);
             else if constexpr (Height == 1) {
-                if (wide && start == 0 && n > short_lanes && !small.empty())
-                    flat<Bits, true>(full.data(), short_lanes, n - short_lanes, text, result);
-                else flat(full.data(), start, n, text, result);
+                if (wide && start == 0 && n > short_lanes && small.has_value())
+                    flat<Bits, true>(full->data(), short_lanes, n - short_lanes, text, result);
+                else flat(full->data(), start, n, text, result);
             } else if constexpr (Height > max_height) tall(start, n, text, result);
             else packed<Height>(start, n, text, result);
             start += n;

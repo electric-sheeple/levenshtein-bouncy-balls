@@ -4,10 +4,10 @@
 
 #include <alpaka/alpaka.hpp>
 
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -101,8 +101,10 @@ distances_result_t* computeBackend(int index, char** words, int count) noexcept 
     auto const& entries = registry<Compute>();
     if (index < 0 || static_cast<std::size_t>(index) >= entries.size()) return nullptr;
     if (count < 0 || (count && !words)) return nullptr;
-    std::size_t const pairs = std::size_t(count) * std::size_t(count - 1) / 2;
-    if (pairs > INT_MAX || pairs > SIZE_MAX / sizeof(long)) return nullptr;
+    std::size_t const pairs = divCeil(std::size_t(count) * std::size_t(count - 1), std::size_t{2});
+    if (pairs > static_cast<std::size_t>(std::numeric_limits<int>::max())
+        || pairs > std::numeric_limits<std::size_t>::max() / sizeof(long))
+        return nullptr;
     auto* result = static_cast<distances_result_t*>(std::malloc(sizeof(distances_result_t)));
     if (!result) return nullptr;
     *result = {static_cast<long*>(std::malloc(pairs * sizeof(long))), int(pairs)};
