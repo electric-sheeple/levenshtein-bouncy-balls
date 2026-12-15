@@ -57,7 +57,7 @@ def results_page(loaded):
         "- CPU and GPU races: times in µs. See [method.md](method.md) and [multicore.md](multicore.md).",
         "  Each time is the median of three run medians. A run has 51 timed passes of each entry.",
         "  The entry `alpaka control` times the alpaka function a second time.",
-        "- Two-row race: times in ms. [two_rows.md](two_rows.md) gives the conditions.",
+        "- [Original benchmark rules](bddicken-rules.md): times in ms.",
         "  Each time is the median of three runs. A run gives the mean time of the list calls in 10 s.",
         "",
         "## Machines",

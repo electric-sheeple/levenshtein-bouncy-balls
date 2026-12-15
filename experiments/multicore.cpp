@@ -1,9 +1,9 @@
 /**
- * All-pairs byte Levenshtein on a multicore CPU. Build with -DLEV_SOURCE=multicore.cpp.
+ * All-pairs byte Levenshtein on a multicore CPU. Build with -DLEV_SOURCE=experiments/multicore.cpp.
  *
  * Each alpaka block takes tiles of the pair triangle, including their match masks. No worker
  * waits for another worker's masks. SIMD lanes hold independent pairs or successive stripes
- * of the same pairs. The bit update is that of forms/patterns_across_lanes.cpp (Myers, 1999;
+ * of the same pairs. The bit update is that of experiments/forms/patterns_across_lanes.cpp (Myers, 1999;
  * the representation of horizontal differences follows can1357, see docs/algorithm.md).
  */
 #include <alpaka/alpaka.hpp>

@@ -8,7 +8,7 @@
  * A warp of a GPU has 32 lanes. A warp of a CPU backend of alpaka has one lane.
  *
  * Headers: https://github.com/electric-sheeple/alpaka/tree/integration/levenshtein (516a0d29b)
- * Build: CMakeLists.txt of the repository with -DLEV_SOURCE=forms/blocks_across_lanes.cpp.
+ * Build: CMakeLists.txt of the repository with -DLEV_SOURCE=experiments/forms/blocks_across_lanes.cpp.
  */
 #include <alpaka/alpaka.hpp>
 #include <alpaka/intrinsic.hpp>

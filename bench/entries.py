@@ -68,9 +68,9 @@ RACES = {
               f"{GITHUB}/Martinsos/edlib/tree/ec2310eda1841ab48c14cd3d866778a4f5eb1491"),
     )),
     "multicore": Race("Multicore CPU race", "16 threads", 20000, (
-        ALPAKA._replace(source="../multicore.cpp"), CONTROL._replace(source="../multicore.cpp"),
+        ALPAKA._replace(source="../experiments/multicore.cpp"), CONTROL._replace(source="../experiments/multicore.cpp"),
         Entry("eliancode", "eliancode", "ASM", "E6007D", f"{ELIANCODE}/lev_cpu.cpp"),
-        Entry("patterns", "alpaka patterns", "alpaka", "0073C4", "../forms/patterns_across_lanes.cpp"),
+        Entry("patterns", "alpaka patterns", "alpaka", "0073C4", "../experiments/forms/patterns_across_lanes.cpp"),
     )),
     "gpu": Race("GPU race", "1 GPU", 4000, (
         ALPAKA, CONTROL,
@@ -88,8 +88,8 @@ RACES = {
               f"{GITHUB}/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69"
               "/competing_baselines.cu"),
     )),
-    "rows": Race("Two-row race", "1 thread", 20, (
-        Entry("alpaka", "C++ with alpaka", "alpaka", "00A688", "../two_rows/two_rows.cpp"),
+    "rows": Race("Original benchmark rules", "1 thread", 20, (
+        Entry("alpaka", "C++ with alpaka", "alpaka", "00A688", "../experiments/bddicken-rules/two_rows.cpp"),
         Entry("rust", "Rust", "rust", "E4492D", f"{LANGUAGES}/rust/src/levenshtein.rs"),
         Entry("rust-native", "Rust", "rust", "E4492D", f"{LANGUAGES}/rust/src/levenshtein.rs",
               "-C target-cpu=native"),

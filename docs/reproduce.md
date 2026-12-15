@@ -51,31 +51,25 @@ To use sources in another directory, give that directory in `LEV_THIRD_PARTY`, o
 
 ## Check the program
 
-[`CMakeLists.txt`](../CMakeLists.txt) builds the runtime dispatcher library `levenshtein`, one shared library for each enabled algorithm and CMake-enabled Alpaka API, and the program `check`.
-`LEV_ALGORITHMS` selects any combination of `Myers`, `WagnerFischer` and `WagnerFischerTiled`; its default is `Myers;WagnerFischer;WagnerFischerTiled`. For example, `-DLEV_ALGORITHMS=Myers` builds only Myers, while `-DLEV_ALGORITHMS="WagnerFischer;WagnerFischerTiled"` builds the two Wagner–Fischer implementations.
-`check --list-algorithms` prints the enabled algorithm names, and `check --algorithm NAME --list` prints the compiled backend triples for that algorithm. `check --algorithm NAME --backend api:deviceKind:executor [word list]` selects algorithm and backend. Without `--algorithm`, `LEV_ALGORITHM` or the first enabled algorithm is used; without `--backend`, `LEV_ALPAKA_BACKEND` or the first compiled backend is used.
+[`CMakeLists.txt`](../CMakeLists.txt) builds the library `levenshtein` and the program `check`.
 `check` compares every distance with the scalar Wagner–Fischer recurrence.
 State the compilers. The CUDA build needs a GCC 15 host compiler.
 
 ```bash
 words=third_party/languages/levenshtein/levenshtein-words.txt
-CC=clang-22 CXX=clang++-22 cmake -S . -B build/serial -DCMAKE_BUILD_TYPE=Release -Dalpaka_DEP_OMP=OFF
+CC=clang-22 CXX=clang++-22 cmake -S . -B build/serial -DCMAKE_BUILD_TYPE=Release -DLEV_BACKEND=serial
 cmake --build build/serial
-build/serial/check --algorithm Myers --backend host:cpu:cpuSerial "$words"
-build/serial/check --algorithm WagnerFischer --backend host:cpu:cpuSerial "$words"
-build/serial/check --algorithm WagnerFischerTiled --backend host:cpu:cpuSerial "$words"
+build/serial/check "$words"
 
 CC=gcc-15 CXX=g++-15 cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES=121 \
-    -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF
+    -DLEV_BACKEND=cuda
 cmake --build build/cuda
-build/cuda/check --list-algorithms
-build/cuda/check --algorithm Myers --list
-build/cuda/check --algorithm Myers --backend cuda:nvidiaGpu:gpuCuda "$words"
-build/cuda/check --algorithm WagnerFischerTiled --backend cuda:nvidiaGpu:gpuCuda "$words"
+build/cuda/check "$words"
 ```
 
-Without `-Dalpaka_DEP_OMP=OFF`, the CPU build uses the OpenMP executor of alpaka.
+Use `-DLEV_BACKEND=omp` for the default OpenMP build. See
+[the experiment catalog](../experiments/README.md) to switch implementations or compare several in one run.
 
 ## Run the races
 
@@ -97,10 +91,10 @@ taskset -c 14 build/gpu/compare "$words" > results/gpu-gb10.tsv
 - Without a word list, the driver runs the boundary checks only.
 - The name of a result file starts with `cpu-` or `gpu-`. A new machine needs a row in [`results/machines.tsv`](../results/machines.tsv).
 
-## Run the two-row race
+## Run under the original benchmark rules
 
 ```bash
-two_rows/race.sh 19 > results/rows-cortex-x925.tsv
+experiments/bddicken-rules/race.sh 19 > results/rows-cortex-x925.tsv
 ```
 
 - The argument is the core that runs the entries.

@@ -1,7 +1,7 @@
 /**
  * The driver of one race. It checks and times one list call of each entry on the same word list.
  *
- * Build: bench/build.sh cpu|multicore|gpu. The race selects the entries.
+ * Build: bench/build.sh cpu|multicore|gpu, or CMake with LEV_COMPARE (see experiments/README.md).
  * Usage: compare [word list]. Without a word list, the program runs the boundary checks only.
  * Multicore: OMP_NUM_THREADS=8 taskset -c 0-7 build/multicore/compare <word list>
  *
@@ -30,6 +30,10 @@
 #include <vector>
 
 #include "list.hpp"
+
+#ifdef LEV_COMPARE_RUNTIME
+void select_runtime(std::string_view algorithm);
+#endif
 
 #ifdef RACE_MULTICORE
 #include <omp.h>
@@ -129,8 +133,22 @@ struct Input {
 struct Candidate {
     std::string_view name;
     List function;
+#ifdef LEV_EXPERIMENTS
+    std::string_view algorithm;
+#endif
     std::array<double, 51> times{};
+
+    List select() const {
+#ifdef LEV_COMPARE_RUNTIME
+        if (!algorithm.empty()) select_runtime(algorithm);
+#endif
+        return function;
+    }
 };
+
+#ifdef LEV_EXPERIMENTS
+#include "experiment_entries.hpp"
+#endif
 
 /// Vary the preceding implementation as well as the first one. A simple rotation keeps most neighbors fixed.
 constexpr Size candidate_index(Size n, Size trial, Size position) noexcept {
@@ -165,8 +183,9 @@ void trials(Input& input, std::string_view label, int run, std::span<Candidate> 
     for (Size i = 0; i < candidates.front().times.size(); ++i) {
         for (Size j = 0; j < candidates.size(); ++j) {
             auto& entry = candidates[candidate_index(candidates.size(), i, j)];
-            input.run(entry.function);
-            entry.times[i] = input.run(entry.function).count();
+            const auto function = entry.select();
+            input.run(function);
+            entry.times[i] = input.run(function).count();
         }
     }
     for (auto& entry : candidates) {
@@ -198,18 +217,18 @@ void measure(Input& input, std::string_view label, std::vector<Candidate> candid
         for (Size j = 0; j < candidates.size(); ++j) {
             auto& entry = candidates[candidate_index(candidates.size(), run - 1, j)];
             isolated([&] {
-                input.run(entry.function);
+                input.run(entry.select());
                 trials(input, label, run, {&entry, 1});
             });
         }
     }
 #else
-    for (auto& entry : candidates) input.run(entry.function);
-#ifdef WITH_BLOCKS
-    // Let GPU clocks settle before the short comparison of the two warp kernels.
+    for (auto& entry : candidates) input.run(entry.select());
+#if defined(WITH_BLOCKS) || defined(WARM_UP_DEVICE)
+    // Let GPU clocks settle before timing the device kernels.
     const auto start = Clock::now();
     do {
-        for (auto& entry : candidates) input.run(entry.function);
+        for (auto& entry : candidates) input.run(entry.select());
     } while (Clock::now() - start < std::chrono::milliseconds(1250));
 #endif
     for (int run = 1; run <= 3; ++run) trials(input, label, run, candidates);
@@ -240,6 +259,9 @@ void compare(std::string_view label, Words& words) {
         }))
         throw std::invalid_argument("Supply at most 72 nonempty ASCII words of at most 768 bytes.");
 #endif
+#ifdef LEV_EXPERIMENTS
+    measure(input, label, experiments);
+#else
     measure(input, label, {
 #ifdef WITH_A2_WIDTH
 #ifdef REVERSE_A2
@@ -285,6 +307,7 @@ void compare(std::string_view label, Words& words) {
         {"eliancode-striped", eliancode_striped_list}, {"jacobgeisen", jacobgeisen_list},
 #endif
     });
+#endif
 }
 
 void randomize(Words& words) {
@@ -293,14 +316,18 @@ void randomize(Words& words) {
         for (char& byte : word) byte = static_cast<char>('a' + rng() % 26);
 }
 
-/// Check the selected alpaka source, including all four policies in the A2 width probe.
+/// Check every selected experiment, or the alpaka entry of a race.
 void check(Words words) {
     Input input{words};
+#ifdef LEV_EXPERIMENTS
+    for (auto const& entry : experiments) input.run(entry.select());
+#else
     input.run(distances);
 #ifdef WITH_A2_WIDTH
     input.run(g1_list);
     input.run(d2_list);
     input.run(g2_list);
+#endif
 #endif
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the driver of one race into build/<race>/compare. Each build starts from an empty directory.
 #
-# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_ALGORITHMS=Myers]
+# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_SOURCE=experiments/multicore.cpp]
 #
 # Requirements of all races:
 #   - Clang 22 as clang-22 and clang++-22, with libstdc++ 15.
@@ -67,15 +67,18 @@ library() {
         echo "The build of $name failed. The log is $out/$name.log." >&2
         exit 1
     fi
-    if [[ $name == levenshtein ]]; then
-        cp "$out/$name"/liblevenshtein_alpaka_*.so "$out/" 2>/dev/null || true
-    fi
     local archive=$out/$name/liblevenshtein.a
-    if [[ $name != levenshtein ]]; then
+    if [[ $name == levenshtein ]]; then
+        # The runtime experiment finds its plugins beside the executable.
+        local plugin
+        for plugin in "$out/$name"/liblevenshtein_alpaka_*.so; do
+            if [[ -f $plugin ]]; then cp "$plugin" "$out/"; fi
+        done
+    else
         objcopy --redefine-sym distances="${name}_list" "$archive" "$out/$name.a"
         archive=$out/$name.a
     fi
-    objects+=("$archive" -lhwloc)
+    objects+=("$archive" -lhwloc -ldl)
 }
 
 # The predefined macros of the native target decide the x86 entries.
@@ -134,7 +137,7 @@ a2_width() {
         if [[ $variant == g* ]]; then delay=false; fi
         scans=1
         if [[ $variant == *2 ]]; then scans=2; fi
-        library "$variant" clang-22 clang++-22 "$@" -DLEV_SOURCE=experiments/route_a2.cpp -Dalpaka_DEP_OMP=ON \
+        library "$variant" clang-22 clang++-22 "$@" -DLEV_EXPERIMENT=route-a2 -DLEV_BACKEND=omp \
             -DLEV_CPU_ARCH="$target" -DCMAKE_CXX_FLAGS="$extra -DLEV_A2_DELAY=$delay -DLEV_A2_STREAMS=$scans"
     done
     driver+=(-DWITH_A2_WIDTH)
@@ -142,26 +145,26 @@ a2_width() {
 }
 
 multicore() {
-    local source=multicore.cpp omp=ON routes=${LEV_COMPARE_ROUTES:-0}
+    local source=experiments/multicore.cpp backend=omp routes=${LEV_COMPARE_ROUTES:-0}
     case $routes in
         0) ;;
         a2-width|a2-width-reverse) a2_width "$@"; return ;;
         a2|a2-serial) source=experiments/route_a2.cpp ;;
         *) source=experiments/route_a1.cpp ;;
     esac
-    if [[ $routes == serial || $routes == a2-serial ]]; then omp=OFF; fi
-    library levenshtein clang-22 clang++-22 -DLEV_SOURCE="$source" "$@" -Dalpaka_DEP_OMP="$omp"
+    if [[ $routes == serial || $routes == a2-serial ]]; then backend=serial; fi
+    library levenshtein clang-22 clang++-22 -DLEV_SOURCE="$source" "$@" -DLEV_BACKEND="$backend"
     objects+=(-fopenmp -pthread)
     if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
         if [[ $routes == a2 || $routes == a2-serial ]]; then
-            library route_a1 clang-22 clang++-22 "$@" -DLEV_SOURCE=experiments/route_a1.cpp -Dalpaka_DEP_OMP="$omp"
+            library route_a1 clang-22 clang++-22 "$@" -DLEV_EXPERIMENT=route-a1 -DLEV_BACKEND="$backend"
             driver+=(-DWITH_ROUTE_A1)
         else
-            library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP="$omp"
+            library patterns clang-22 clang++-22 "$@" -DLEV_EXPERIMENT=patterns -DLEV_BACKEND="$backend"
             driver+=(-DWITH_PATTERNS)
         fi
         if [[ $routes != 0 ]]; then
-            library route_b clang-22 clang++-22 "$@" -DLEV_SOURCE=multicore.cpp -Dalpaka_DEP_OMP="$omp"
+            library route_b clang-22 clang++-22 "$@" -DLEV_EXPERIMENT=multicore -DLEV_BACKEND="$backend"
             driver+=(-DWITH_ROUTE_B)
         else
             eliancode
@@ -171,7 +174,7 @@ multicore() {
 
 cpu() {
     # The serial executor gives the alpaka entry one thread.
-    library levenshtein clang-22 clang++-22 -Dalpaka_DEP_OMP=OFF "$@"
+    library levenshtein clang-22 clang++-22 -DLEV_BACKEND=serial "$@"
     local rustc=${RUSTC:-rustc-1.97}
     local rust=("$rustc" --edition=2021 -C target-cpu=native -C opt-level=3 -C codegen-units=1)
     toolchain+=", rustc $("$rustc" --version | cut -d ' ' -f 2)"
@@ -211,7 +214,7 @@ gpu() {
     local arch=${CUDA_ARCH:?Set CUDA_ARCH to the GPU target, for example sm_121.}
     local sm=${arch//[!0-9]/}
     # NVCC builds the library with the CUDA backend alone, because the library uses the first enabled backend.
-    local backend=(gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF
+    local backend=(gcc-15 g++-15 -DLEV_BACKEND=cuda
                    -DCMAKE_CUDA_COMPILER="$cuda/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES="$sm")
     local candidate=()
     if [[ ${LEV_COMPARE_ROUTES:-0} == a2 ]]; then candidate=(-DLEV_SOURCE=experiments/route_a2.cpp); fi
@@ -224,7 +227,7 @@ gpu() {
         # RACE_GPU also enables the third-party adapters and their input restrictions.
         race_flags=()
         if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
-            library blocks "${backend[@]}" "$@" -DLEV_SOURCE=forms/blocks_across_lanes.cpp
+            library blocks "${backend[@]}" "$@" -DLEV_EXPERIMENT=blocks
             driver+=(-DWITH_BLOCKS)
         fi
         objects+=("${runtime[@]}")

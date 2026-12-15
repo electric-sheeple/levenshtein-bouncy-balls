@@ -1,23 +1,23 @@
 # The two forms alone
 
-[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one at runtime from the enabled backends.
-It is a point of integration: 91 of its 627 lines of code serve both placements.
-`forms/` holds each placement alone, as `levenshtein.cpp` has it. The two files are the starting points of further work.
+[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one by the backend of the build.
+It is a point of integration: 94 of its 620 lines of code serve both placements.
+`experiments/forms/` holds each placement alone, as `levenshtein.cpp` has it. The two files are the starting points of further work.
 
-- `forms/blocks_across_lanes.cpp` is a GPU program written with alpaka. It runs on a CPU, and it is slow there.
-- `forms/patterns_across_lanes.cpp` is a CPU program written with alpaka. It does not run on a GPU.
+- `experiments/forms/blocks_across_lanes.cpp` is a GPU program written with alpaka. It runs on a CPU, and it is slow there.
+- `experiments/forms/patterns_across_lanes.cpp` is a CPU program written with alpaka. It does not run on a GPU.
 
 | File | Placement | Lines of code |
 | --- | --- | ---: |
-| [`forms/blocks_across_lanes.cpp`](../forms/blocks_across_lanes.cpp) | The blocks of a pattern across the lanes of a warp. `levenshtein.cpp` uses it on a GPU. | 237 |
-| [`forms/patterns_across_lanes.cpp`](../forms/patterns_across_lanes.cpp) | The patterns of a text across the lanes of a SIMD pack. `levenshtein.cpp` uses it on a CPU. | 450 |
+| [`experiments/forms/blocks_across_lanes.cpp`](../experiments/forms/blocks_across_lanes.cpp) | The blocks of a pattern across the lanes of a warp. `levenshtein.cpp` uses it on a GPU. | 237 |
+| [`experiments/forms/patterns_across_lanes.cpp`](../experiments/forms/patterns_across_lanes.cpp) | The patterns of a text across the lanes of a SIMD pack. `levenshtein.cpp` uses it on a CPU. | 450 |
 
-The CMake variable `LEV_SOURCE` names the source of the library. Each file can be the alpaka entry of a race:
+Use the [experiment names](../experiments/README.md) to select either form for a race:
 
 ```bash
-bench/build.sh cpu -DLEV_SOURCE=forms/blocks_across_lanes.cpp
-bench/build.sh gpu -DLEV_SOURCE=forms/blocks_across_lanes.cpp
-bench/build.sh cpu -DLEV_SOURCE=forms/patterns_across_lanes.cpp
+bench/build.sh cpu -DLEV_EXPERIMENT=blocks
+bench/build.sh gpu -DLEV_EXPERIMENT=blocks
+bench/build.sh cpu -DLEV_EXPERIMENT=patterns
 ```
 
 ## Each form on a CPU and on a GPU
@@ -60,7 +60,7 @@ workers), and from 2,270 to 473 µs on ten X925s. Each CPU warp still had one la
 - GPU: the executor ignores the OpenMP schedule. Four interleaved sweeps
   with other loop variants, two link orders, after a 1.25 s warm-up per input.
   The two entries differed by at most 1.1% on words.
-- `LEV_ALPAKA_ONLY=1 bench/build.sh gpu -DLEV_SOURCE=forms/blocks_across_lanes.cpp`
+- `LEV_ALPAKA_ONLY=1 bench/build.sh gpu -DLEV_EXPERIMENT=blocks`
   builds the GPU reference and its control without the other race entries.
 
 ### One diagonal wavefront on both devices

@@ -1,6 +1,6 @@
 # Multicore CPU experiment
 
-[`multicore.cpp`](../multicore.cpp) is an independent CPU entry, not a replacement for the
+[`multicore.cpp`](../experiments/multicore.cpp) is an independent CPU entry, not a replacement for the
 [one-thread and GPU references](forms.md). It uses the same C interface, result order and
 [bit update](algorithm.md#the-block-update). It has no thread pool of its own.
 The build selects the alpaka executor. One worker runs the same algorithm with larger tiles.
@@ -226,13 +226,13 @@ two-text scan keeps the original bound and avoids the extra population counts.
 
 [Route A1](../experiments/route_a1.cpp) adapts the single-thread SIMD scan to a team.
 Workers build their own masks and pack short patterns into shared lanes. To compare with
-[the original](../forms/patterns_across_lanes.cpp) and [Route B](../multicore.cpp),
+[the original](../experiments/forms/patterns_across_lanes.cpp) and [Route B](../experiments/multicore.cpp),
 replace the build command [below](#reproduce) with `LEV_COMPARE_ROUTES=1 bench/build.sh multicore`.
 The entries are `alpaka` (A1), `alpaka-control` (A1 again), `patterns` and `route-b`.
 Use `LEV_COMPARE_ROUTES=serial` with one worker for the serial executor.
 For the standalone check, use `-DLEV_SOURCE=experiments/route_a1.cpp`.
 
-[Run medians](../results/route-a1.tsv), µs per list with OpenMP. Each round is the
+[Run medians](../results/route-a1/compare.tsv), µs per list with OpenMP. Each round is the
 median of three runs. The table takes the median over six rounds at the largest
 team size on each machine and four otherwise. The 20-worker GB10 uses X925s first.
 Clang 22.1.2 on Ryzen, 22.1.8 on i9 and GB10.
@@ -262,7 +262,7 @@ The example uses four available physical cores; choose the CPU numbers for the m
 ```bash
 words=third_party/languages/levenshtein/levenshtein-words.txt
 CC=clang-22 CXX=clang++-22 cmake -S . -B build/tiles -DCMAKE_BUILD_TYPE=Release \
-    -DLEV_SOURCE=multicore.cpp -Dalpaka_DEP_OMP=ON
+    -DLEV_SOURCE=experiments/multicore.cpp -Dalpaka_DEP_OMP=ON
 cmake --build build/tiles
 OMP_NUM_THREADS=4 build/tiles/check "$words"
 
@@ -300,7 +300,7 @@ are not race results.
 
 - **Executor.** One worker in this race still uses the OpenMP build. To compare with the
   [one-thread race](method.md), build that race twice, first with `bench/build.sh cpu`
-  and then with `bench/build.sh cpu -DLEV_SOURCE=multicore.cpp`. Save each result before
+  and then with `bench/build.sh cpu -DLEV_SOURCE=experiments/multicore.cpp`. Save each result before
   rebuilding and use the same physical core. Both builds use the serial executor.
 - **SIMD work.** Packing fewer lanes need not save time if the processor runs out of
   independent columns. Compare unpacked patterns, guarded lanes alone and guarded lanes

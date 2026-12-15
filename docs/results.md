@@ -10,7 +10,7 @@ Bold marks the smallest time in a column. The control does not count.
 - CPU and GPU races: times in µs. See [method.md](method.md) and [multicore.md](multicore.md).
   Each time is the median of three run medians. A run has 51 timed passes of each entry.
   The entry `alpaka control` times the alpaka function a second time.
-- Two-row race: times in ms. [two_rows.md](two_rows.md) gives the conditions.
+- [Original benchmark rules](bddicken-rules.md): times in ms.
   Each time is the median of three runs. A run gives the mean time of the list calls in 10 s.
 
 ## Machines
@@ -46,9 +46,9 @@ Bold marks the smallest time in a column. The control does not count.
 | GPU race | TITAN RTX | `letters` | alpaka | 65.0 µs | 65.0 µs |
 | GPU race | RTX 2000E Ada | `words` | alpaka | 68.2 µs | 68.2 µs |
 | GPU race | RTX 2000E Ada | `letters` | alpaka | 68.1 µs | 68.1 µs |
-| Two-row race | Ryzen 9 9950X3D | `words` | C++ with alpaka | 26.9 ms | 26.9 ms |
-| Two-row race | Core i9-10980XE | `words` | C++ with alpaka | 25.9 ms | 25.9 ms |
-| Two-row race | Cortex-X925 | `words` | C++ with alpaka | 23.3 ms | 23.3 ms |
+| Original benchmark rules | Ryzen 9 9950X3D | `words` | C++ with alpaka | 26.9 ms | 26.9 ms |
+| Original benchmark rules | Core i9-10980XE | `words` | C++ with alpaka | 25.9 ms | 25.9 ms |
+| Original benchmark rules | Cortex-X925 | `words` | C++ with alpaka | 23.3 ms | 23.3 ms |
 
 ## CPU race, 1 thread, times in µs
 
@@ -88,19 +88,19 @@ Bold marks the smallest time in a column. The control does not count.
 
 | Entry | Ryzen 9 9950X3D |
 | --- | ---: |
-| [alpaka](../multicore.cpp) | **11.7** |
-| [alpaka control](../multicore.cpp) | 11.6 |
+| [alpaka](../experiments/multicore.cpp) | **11.7** |
+| [alpaka control](../experiments/multicore.cpp) | 11.6 |
 | [eliancode](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_cpu.cpp) | 21.6 |
-| [alpaka patterns](../forms/patterns_across_lanes.cpp) | 47.1 |
+| [alpaka patterns](../experiments/forms/patterns_across_lanes.cpp) | 47.1 |
 
 ### `letters`
 
 | Entry | Ryzen 9 9950X3D |
 | --- | ---: |
-| [alpaka](../multicore.cpp) | **15.8** |
-| [alpaka control](../multicore.cpp) | 15.5 |
+| [alpaka](../experiments/multicore.cpp) | **15.8** |
+| [alpaka control](../experiments/multicore.cpp) | 15.5 |
 | [eliancode](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_cpu.cpp) | 21.9 |
-| [alpaka patterns](../forms/patterns_across_lanes.cpp) | 40.4 |
+| [alpaka patterns](../experiments/forms/patterns_across_lanes.cpp) | 40.4 |
 
 ## GPU race, 1 GPU, times in µs
 
@@ -132,13 +132,13 @@ Bold marks the smallest time in a column. The control does not count.
 | [eliancode striped](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_gpu_shortcuts.cu) | 192.9 | 249.4 | 223.7 |
 | [jacobgeisen](https://github.com/jacobgeisen/cuda-edit-distance-wavefront/blob/03399dd0c8efac01a8348c159c4136e6aaafbb69/competing_baselines.cu) | 2,011.0 | 2,403.3 | 1,955.9 |
 
-## Two-row race, 1 thread, times in ms
+## Original benchmark rules, 1 thread, times in ms
 
 ### `words`
 
 | Entry | Ryzen 9 9950X3D | Core i9-10980XE | Cortex-X925 |
 | --- | ---: | ---: | ---: |
-| [C++ with alpaka](../two_rows/two_rows.cpp) | **26.9** | **25.9** | **23.3** |
+| [C++ with alpaka](../experiments/bddicken-rules/two_rows.cpp) | **26.9** | **25.9** | **23.3** |
 | [Rust](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/rust/src/levenshtein.rs) | 36.6 | 83.5 | 42.6 |
 | [Rust, `-C target-cpu=native`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/rust/src/levenshtein.rs) | 49.7 | 83.7 | 40.4 |
 | [Zig](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/zig/levenshtein.zig) | 39.1 | 83.7 | 42.5 |

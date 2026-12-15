@@ -1,6 +1,6 @@
-# The two-row race
+# Original benchmark rules: two-row Wagner–Fischer
 
-[`two_rows/two_rows.cpp`](../two_rows/two_rows.cpp) follows the rules of [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein).
+[`two_rows.cpp`](../experiments/bddicken-rules/two_rows.cpp) follows the rules of [bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein).
 The other entries of its race are the programs of that benchmark.
 [`levenshtein.cpp`](../levenshtein.cpp) uses another algorithm and is not an entry of this race.
 
@@ -22,7 +22,7 @@ The other entries of its race are the programs of that benchmark.
 
 ## Method
 
-[`two_rows/race.sh`](../two_rows/race.sh) builds all entries and times them on one core.
+[`experiments/bddicken-rules/race.sh`](../experiments/bddicken-rules/race.sh) builds all entries and times them on one core.
 
 - Each reference has the build command of [`languages.sh`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/languages.sh) of the benchmark.
 - Each reference runs in the runner that the benchmark has for its language.
@@ -39,7 +39,7 @@ The other entries of its race are the programs of that benchmark.
 
 | Entry | Program | Build | Second build |
 | --- | --- | --- | --- |
-| C++ with alpaka | [`two_rows.cpp`](../two_rows/two_rows.cpp) | `g++-15 -march=native -std=c++23 -O3 -Ofast -DNDEBUG` | |
+| C++ with alpaka | [`two_rows.cpp`](../experiments/bddicken-rules/two_rows.cpp) | `g++-15 -march=native -std=c++23 -O3 -Ofast -DNDEBUG` | |
 | C | `c/levenshtein.c` | `gcc-15 -O3` | `-march=native` |
 | C++ | `cpp/run.cpp` | `g++-15 -march=native -std=c++23 -O3 -Ofast` | |
 | Fortran | `fortran/levenshtein.f90` | `gfortran-15 -O3` | `-march=native` |
@@ -61,7 +61,7 @@ A machine without the tool of an entry leaves that entry out.
 
 ## Results
 
-[results.md](results.md#two-row-race-1-thread-times-in-ms) has the times of all entries on three CPUs.
+[results.md](results.md#original-benchmark-rules-1-thread-times-in-ms) has the times of all entries on three CPUs.
 The animation shows the faster build of each language.
 
 ## Size
@@ -70,7 +70,7 @@ A line of code is a line that is not blank and not a comment.
 
 | Program | Content | Lines of code |
 | --- | --- | ---: |
-| [`two_rows.cpp`](../two_rows/two_rows.cpp) | The pair function, the list function and the result type | 50 |
+| [`two_rows.cpp`](../experiments/bddicken-rules/two_rows.cpp) | The pair function, the list function and the result type | 50 |
 | C reference, `c/levenshtein.c` | The pair function and the list function | 48 |
 | Fortran reference, `fortran/levenshtein.f90` | The pair function | 57 |
 
@@ -97,7 +97,7 @@ for (std::size_t j = 0; j < m; ++j)
 
 - The order of the minima gives a part of the gain. No pack is necessary for that part.
 - The pack gives the other part. Its width changes the time, and the change differs between the CPUs.
-- Clang 22 builds the entry with the same options: `LEV_CXX=clang++-22 two_rows/race.sh <CPU>`.
+- Clang 22 builds the entry with the same options: `LEV_CXX=clang++-22 experiments/bddicken-rules/race.sh <CPU>`.
   That build is not the first entry on the Cortex-X925.
 
 ## Faster forms outside the race
