@@ -38,6 +38,7 @@
 #include <span>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -408,15 +409,25 @@ void run(alpaka::concepts::Executor auto executor, char** input, Index count, lo
     static const Index lanes = device.getDeviceProperties().warpSize;
     static std::vector<Text> list;
     list.assign(input, input + count);
+    constexpr bool compressed = getDeviceKind(backend) == deviceKind::nvidiaGpu;
     const Size table = count * sizeof(Packed);
     Size bytes = table + lanes, tall = 0, longest = 0;
-    Byte maxByte = 0;
+    Byte minByte = 255, maxByte = 0;
     for (Text word : list) {
         bytes += lanes + word.size();
         tall += word.size() > lanes * width;
         longest = std::max(longest, word.size());
-        for (Byte c : word) maxByte = std::max(maxByte, c);
+        if constexpr (compressed) {
+            for (Byte c : word) {
+                minByte = std::min(minByte, c);
+                maxByte = std::max(maxByte, c);
+            }
+        } else {
+            for (Byte c : word) maxByte = std::max(maxByte, c);
+        }
     }
+    const Index byteRange
+        = compressed && maxByte >= minByte ? Index{maxByte} - Index{minByte} + 1 : 0;
     auto& packed = persistent(bytes, [](Size n) { return onHost::allocMapped<Byte>(device, n); });
     auto& copy = persistent(bytes, [](Size n) { return onHost::alloc<Byte>(device, n); });
     auto& scores = persistent(pairs(count), [](Size n) { return onHost::allocMapped<long>(device, n); });
@@ -427,7 +438,10 @@ void run(alpaka::concepts::Executor auto executor, char** input, Index count, lo
     for (Index i = 0; i < count; ++i) {
         cursor = std::fill_n(cursor, lanes, Byte{0});
         words[i] = {i, static_cast<Index>(list[i].size()), static_cast<Index>(cursor - packed.data())};
-        cursor = std::ranges::copy(list[i], cursor).out;
+        if constexpr (compressed)
+            for (Byte c : list[i]) *cursor++ = static_cast<Byte>(c - minByte + 1);
+        else
+            cursor = std::ranges::copy(list[i], cursor).out;
     }
     std::fill_n(cursor, lanes, Byte{0});
     std::ranges::sort(std::span{words, count}, std::ranges::greater{}, &Packed::length);
@@ -439,18 +453,34 @@ void run(alpaka::concepts::Executor auto executor, char** input, Index count, lo
     const Size panel = lanes * width;
     const Size staged = warpsPerBlock * (panel + 2 * lanes);
     const Size sharedBytes = staged;
-    if (maxByte < 128)
+    auto enqueue = [&](auto tag) {
+        constexpr std::uint32_t Alphabet = decltype(tag)::value;
         queue.enqueue(spec,
-                      KernelBundle{Compare<128>{static_cast<std::uint32_t>(sharedBytes)},
+                      KernelBundle{Compare<Alphabet>{static_cast<std::uint32_t>(sharedBytes)},
                                    reinterpret_cast<const Packed*>(copy.data()), count, copy.data(),
                                    scores.data(), boundaries.data(),
                                    static_cast<Index>(longest), frames * warpsPerBlock});
-    else
-        queue.enqueue(spec,
-                      KernelBundle{Compare<256>{static_cast<std::uint32_t>(sharedBytes)},
-                                   reinterpret_cast<const Packed*>(copy.data()), count, copy.data(),
-                                   scores.data(), boundaries.data(),
-                                   static_cast<Index>(longest), frames * warpsPerBlock});
+    };
+    if constexpr (compressed) {
+        if (byteRange < 32)
+            enqueue(std::integral_constant<std::uint32_t, 32>{});
+        else if (byteRange < 48)
+            enqueue(std::integral_constant<std::uint32_t, 48>{});
+        else if (byteRange < 64)
+            enqueue(std::integral_constant<std::uint32_t, 64>{});
+        else if (byteRange < 80)
+            enqueue(std::integral_constant<std::uint32_t, 80>{});
+        else if (byteRange < 96)
+            enqueue(std::integral_constant<std::uint32_t, 96>{});
+        else if (byteRange < 128)
+            enqueue(std::integral_constant<std::uint32_t, 128>{});
+        else
+            enqueue(std::integral_constant<std::uint32_t, 256>{});
+    } else if (maxByte < 128) {
+        enqueue(std::integral_constant<std::uint32_t, 128>{});
+    } else {
+        enqueue(std::integral_constant<std::uint32_t, 256>{});
+    }
     onHost::wait(queue);
     std::copy_n(scores.data(), pairs(count), output);
 }
