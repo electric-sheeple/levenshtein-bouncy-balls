@@ -1,7 +1,7 @@
 # The two forms alone
 
-[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one by the backend of the build.
-It is a point of integration: 94 of its 620 lines of code serve both placements.
+[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one at runtime from the enabled backends.
+It is a point of integration: 174 of its 704 lines of code serve both placements.
 `forms/` holds each placement alone, as `levenshtein.cpp` has it. The two files are the starting points of further work.
 
 - `forms/blocks_across_lanes.cpp` is a GPU program written with alpaka. It runs on a CPU, and it is slow there.

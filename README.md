@@ -12,7 +12,7 @@
 - Input: [`levenshtein/levenshtein-words.txt`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/levenshtein-words.txt) of bddicken/languages.
 - Interface: one call of `distances(char** words, int count)` for each list, the C interface of that benchmark.
 - Program: [`levenshtein.cpp`](levenshtein.cpp) with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca). It joins two placements of the algorithm in one file. Each CMake-enabled Alpaka API is built as its own shared library, and the backend is selected at runtime with `check --backend api:deviceKind:executor` or `LEV_ALPAKA_BACKEND`. It is the entry of the CPU race and of the GPU race.
-- Size: 620 lines of code. 94 lines serve both placements, 156 the GPU placement and 370 the CPU placement.
+- Size: 704 lines of code. 174 lines serve both placements, 158 the GPU placement and 372 the CPU placement.
 - [`forms/`](forms) holds each placement alone. The GPU placement runs on a CPU, 14 to 32 times slower than the CPU placement. The CPU placement does not run on a GPU. [forms.md](docs/forms.md) has the times.
 - The two placements follow two other entries: can1357 on a CPU (329 lines) and SandSnip3r on a GPU (773 lines). [algorithm.md](docs/algorithm.md#sources-of-the-design) states what the program takes and what it adds.
 - CPU race: each entry runs on one thread of one core.

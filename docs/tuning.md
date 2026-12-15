@@ -1,6 +1,6 @@
 # Tuning
 
-[`levenshtein.cpp`](../levenshtein.cpp) has one switch of the build and several constants in the source.
+[`levenshtein.cpp`](../levenshtein.cpp) has runtime backend selection and several constants in the source.
 [algorithm.md](algorithm.md) describes the parts that they control.
 
 ## Warps of a thread block on a GPU

@@ -111,7 +111,7 @@ Substitutions and the necessary length change give the upper bound max(m,n).
 ## Sources of the design
 
 The two placements follow two other entries of the races.
-This program adds one statement of the block update for both placements, and the selection of the placement by the backend of the build.
+This program adds one statement of the block update for both placements, and runtime selection of the placement from the enabled backends.
 
 The CPU placement takes these parts from the [gist of can1357](https://gist.github.com/can1357/e3ed79b1e56221e1588f693117c8c3c9/e0ee2081299ee3ba486e0239f078d4aa9ae0a866):
 
@@ -151,10 +151,10 @@ A line of code is a line that is not blank and not a comment.
 
 | Program | Devices | Lines of code |
 | --- | --- | ---: |
-| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 620 |
-| The shared part of it | | 94 |
-| The GPU placement of it | | 156 |
-| The CPU placement of it | | 370 |
+| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 704 |
+| The shared part of it | | 174 |
+| The GPU placement of it | | 158 |
+| The CPU placement of it | | 372 |
 | can1357, `levenshtein_vec.cpp` | CPU | 329 |
 | SandSnip3r, `levenshtein_cuda.cu` | GPU | 773 |
 | bitemyapp, `src/` | CPU | 2,117 |
