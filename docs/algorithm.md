@@ -151,8 +151,8 @@ A line of code is a line that is not blank and not a comment.
 
 | Program | Devices | Lines of code |
 | --- | --- | ---: |
-| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 710 |
-| The shared part of it | | 174 |
+| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 627 |
+| The shared part of it | | 91 |
 | The GPU placement of it | | 158 |
 | The CPU placement of it | | 378 |
 | can1357, `levenshtein_vec.cpp` | CPU | 329 |
