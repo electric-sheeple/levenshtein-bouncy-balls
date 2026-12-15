@@ -1,5 +1,7 @@
 # levenshtein-bouncy-balls
 
+[**Explore the interactive algorithm map**](https://electric-sheeple.github.io/levenshtein-bouncy-balls/) · Step through the lanes, select a CPU or GPU, and trace the timings back to the measurements.
+
 ![The CPU race: one thread](media/cpu-race.gif)
 
 ![The multicore CPU race: 16 threads on 16 physical cores](media/multicore-race.gif)

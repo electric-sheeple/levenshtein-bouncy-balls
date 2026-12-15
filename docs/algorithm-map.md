@@ -1,5 +1,9 @@
 # Four ways to divide the same edit matrix
 
+[Open the interactive map](https://electric-sheeple.github.io/levenshtein-bouncy-balls/).
+Select a route or a hardware component, then step through the example. The decision IDs below
+also work in the site's decision index.
+
 The [72 benchmark words](method.md#inputs) give us two kinds of parallel work. **Pairs are independent.** Within a pair,
 every cell needs the scores to its left, above and diagonally above-left. We can advance
 many pairs together, or stagger work on one pair so those scores arrive in time.
@@ -156,3 +160,13 @@ register pressure, cache traffic or memory bandwidth across machines.
 [a2-probes]: ../results/route-a2/choices.tsv
 [width]: ../results/route-a2/width.tsv
 [c-probes]: ../results/route-c/choices.tsv
+
+## Updating the explorer
+
+The site is static. Serve it with `python3 -m http.server --directory docs`; no build or
+external services are needed. GitHub Pages publishes the selected branch’s `/docs` folder.
+
+Run `python3 bench/map_data.py` after changing the checked-in measurements.
+`python3 bench/map_data.py --check` verifies the published JSON. Keep the source revision
+and line links in [the viewer](map/app.js) and [decision index](map/choices.js) in sync with
+the data. [MyersPacked](map/notes.js) is a separate, attributed report, not a row in the matched dataset.
