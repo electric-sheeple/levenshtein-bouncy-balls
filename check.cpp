@@ -214,6 +214,17 @@ void check_boundaries() {
         }
         check(batch);
     }
+
+    // Six equal shapes give fifteen pairs: two wavefronts can run together,
+    // with an unpaired rank left over. Each needs its own panel boundaries.
+    Words panels(6, std::string(1025, ' '));
+    for (auto& word : panels)
+        for (char& byte : word) byte = static_cast<char>(1 + random() % 255);
+    check(panels);
+    // Same block counts but different numbers of live bits in the last blocks.
+    for (std::size_t i = 0; i < panels.size(); ++i) panels[i].append(i, '\xff');
+    panels.insert(panels.begin() + 2, {"", "\xff", std::string(513, 'a') + "b"});
+    check(panels);
 }
 
 void verify(const Words& words) {

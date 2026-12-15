@@ -13,11 +13,16 @@
 #   - OpenMP. Set LEV_ALPAKA_ONLY=1 to build just the candidate and its control.
 #   - LEV_COMPARE_ROUTES=1 compares A1, the original CPU form and Route B.
 #     Set it to serial for the same entries with the serial executor (use one thread).
+#   - LEV_COMPARE_ROUTES=a2 compares A2, A1 and Route B. Use a2-serial for the serial executor.
+#   - LEV_COMPARE_ROUTES=a2-width compares both A2 mask feeds at one and two scans.
+#     LEV_A2_BUILD selects the target below; a2-width-reverse reverses link order and the candidate list.
 # Requirements of both CPU races:
 #   - On x86-64, Python 3 for the eliancode kernels.
 # Requirements of the GPU race:
 #   - CUDA_HOME names the CUDA toolkit. CUDA_ARCH names the GPU target, for example sm_121.
 #   - GCC 15 as gcc-15 and g++-15. It is the host compiler of NVCC.
+#   - Set LEV_ALPAKA_ONLY=1 to build just the candidate and its control.
+#   - LEV_COMPARE_ROUTES=a2 compares A2 and the original GPU form.
 #
 # The host decides three entries. The script names each entry that it leaves out.
 #   - eliancode in the CPU race needs x86-64 with AVX2.
@@ -44,9 +49,11 @@ sha256sum --quiet --ignore-missing -c "$bench/sources.sha256"
 rm -rf "$out"
 mkdir -p "$out"
 
+oracle_arch=native
 flags=(-std=c++23 -O3 -march=native -DNDEBUG -isystem "$PWD/languages/levenshtein/c")
 objects=()
 driver=("$bench/compare.cpp")
+race_flags=("-DRACE_${race^^}")
 toolchain="Clang $(clang++-22 -dumpversion)"
 
 # The CMake options select the source and backend of each library.
@@ -87,18 +94,70 @@ eliancode() {
     fi
 }
 
-multicore() {
-    local source=multicore.cpp omp=ON
-    if [[ ${LEV_COMPARE_ROUTES:-0} != 0 ]]; then
-        source=experiments/route_a1.cpp
-        if [[ $LEV_COMPARE_ROUTES == serial ]]; then omp=OFF; fi
+# Keep eight logical lanes. For the shared x86 builds, even the driver and C oracle must be portable.
+a2_width() {
+    local build=${LEV_A2_BUILD:-native} target=native extra= variant delay scans
+    local order=(levenshtein g1 d2 g2)
+    toolchain+=", A2 $build ($LEV_COMPARE_ROUTES)"
+    case $build in
+        native) ;;
+        nosve) target=native+nosve ;;
+        sve) extra=-msve-vector-bits=128 ;;
+        avx2) extra="-mno-avx512f -mprefer-vector-width=256" ;;
+        v2|v3|v4|v3-zen|v3-cascade|v4-128|v4-256|v4-256-r16|v4-256-r24|v4-256-r32|v4-r16)
+            oracle_arch=x86-64-v2
+            driver+=(-march="$oracle_arch")
+            target=x86-64-${build%%-*}
+            extra=-mtune=generic
+            if [[ $build == v3-zen ]]; then extra="-mtune=znver5 -mprefer-vector-width=256"; fi
+            if [[ $build == v3-cascade ]]; then extra="-mtune=cascadelake -mprefer-vector-width=256"; fi
+            # Narrow the library's SIMD packs, not the backend's instruction set or register file.
+            if [[ $build == v4-128 || $build == v4-256* ]]; then
+                extra+=" $(clang++-22 -march="$target" -dM -E -x c++ /dev/null |
+                    awk '/^#define __AVX512/ {printf "-U%s ", $2}')"
+                if [[ $build == v4-128 ]]; then extra+="-U__AVX2__ -U__AVX__ "; fi
+                extra+="-mprefer-vector-width=${build:3:3}"
+            fi
+            if [[ $build == *-r* ]]; then extra+=" -mllvm -stress-regalloc=${build##*-r}"; fi
+            ;;
+        *) echo "Unknown A2 build: $build" >&2; exit 1 ;;
+    esac
+    if [[ $LEV_COMPARE_ROUTES == a2-width-reverse ]]; then
+        order=(g2 d2 g1 levenshtein)
+        driver+=(-DREVERSE_A2)
     fi
+    for variant in "${order[@]}"; do
+        delay=true
+        if [[ $variant == g* ]]; then delay=false; fi
+        scans=1
+        if [[ $variant == *2 ]]; then scans=2; fi
+        library "$variant" clang-22 clang++-22 "$@" -DLEV_SOURCE=experiments/route_a2.cpp -Dalpaka_DEP_OMP=ON \
+            -DLEV_CPU_ARCH="$target" -DCMAKE_CXX_FLAGS="$extra -DLEV_A2_DELAY=$delay -DLEV_A2_STREAMS=$scans"
+    done
+    driver+=(-DWITH_A2_WIDTH)
+    objects+=(-fopenmp -pthread)
+}
+
+multicore() {
+    local source=multicore.cpp omp=ON routes=${LEV_COMPARE_ROUTES:-0}
+    case $routes in
+        0) ;;
+        a2-width|a2-width-reverse) a2_width "$@"; return ;;
+        a2|a2-serial) source=experiments/route_a2.cpp ;;
+        *) source=experiments/route_a1.cpp ;;
+    esac
+    if [[ $routes == serial || $routes == a2-serial ]]; then omp=OFF; fi
     library levenshtein clang-22 clang++-22 -DLEV_SOURCE="$source" "$@" -Dalpaka_DEP_OMP="$omp"
     objects+=(-fopenmp -pthread)
     if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
-        library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP="$omp"
-        driver+=(-DWITH_PATTERNS)
-        if [[ ${LEV_COMPARE_ROUTES:-0} != 0 ]]; then
+        if [[ $routes == a2 || $routes == a2-serial ]]; then
+            library route_a1 clang-22 clang++-22 "$@" -DLEV_SOURCE=experiments/route_a1.cpp -Dalpaka_DEP_OMP="$omp"
+            driver+=(-DWITH_ROUTE_A1)
+        else
+            library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP="$omp"
+            driver+=(-DWITH_PATTERNS)
+        fi
+        if [[ $routes != 0 ]]; then
             library route_b clang-22 clang++-22 "$@" -DLEV_SOURCE=multicore.cpp -Dalpaka_DEP_OMP="$omp"
             driver+=(-DWITH_ROUTE_B)
         else
@@ -149,11 +208,25 @@ gpu() {
     local arch=${CUDA_ARCH:?Set CUDA_ARCH to the GPU target, for example sm_121.}
     local sm=${arch//[!0-9]/}
     # NVCC builds the library with the CUDA backend alone, because the library uses the first enabled backend.
-    library levenshtein gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF \
-        -DCMAKE_CUDA_COMPILER="$cuda/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES="$sm" "$@"
+    local backend=(gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF
+                   -DCMAKE_CUDA_COMPILER="$cuda/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES="$sm")
+    local candidate=()
+    if [[ ${LEV_COMPARE_ROUTES:-0} == a2 ]]; then candidate=(-DLEV_SOURCE=experiments/route_a2.cpp); fi
+    library levenshtein "${backend[@]}" "${candidate[@]}" "$@"
     local nvcc=("$cuda/bin/nvcc" -std=c++20 -O3 -DNDEBUG -ccbin g++-15 -arch="$arch" -I"$PWD/languages/levenshtein/c")
     toolchain+=", NVCC $("$cuda/bin/nvcc" --version | sed -n 's/.*, V\([0-9.]*\)$/\1/p')"
     toolchain+=" with GCC $(g++-15 -dumpfullversion), $arch"
+    local runtime=(-L"$cuda/lib64" -Wl,-rpath,"$cuda/lib64" -lcudart)
+    if [[ ${LEV_ALPAKA_ONLY:-0} == 1 || ${LEV_COMPARE_ROUTES:-0} == a2 ]]; then
+        # RACE_GPU also enables the third-party adapters and their input restrictions.
+        race_flags=()
+        if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
+            library blocks "${backend[@]}" "$@" -DLEV_SOURCE=forms/blocks_across_lanes.cpp
+            driver+=(-DWITH_BLOCKS)
+        fi
+        objects+=("${runtime[@]}")
+        return
+    fi
 
     "${nvcc[@]}" -Ddistances=sandsnip3r_list -c sandsnip3r.cu -o "$out/sandsnip3r.o"
 
@@ -186,15 +259,14 @@ gpu() {
 
     driver+=(-Ieliancode/src "$bench/eliancode_gpu.cpp")
     objects+=("$out"/{sandsnip3r.o,eliancode_striped.o,eliancode_packed.o,gpu_adapters.o}
-              -L"$cuda/lib64" -Wl,-rpath,"$cuda/lib64" -lcudart)
+              "${runtime[@]}")
 }
 
 "$race" "$@"
 
 # The C reference gives the expected distances. Its own list function gets another name.
-clang-22 -std=c17 -O3 -march=native -Wno-header-guard -Ddistances=c_distances \
+clang-22 -std=c17 -O3 -march="$oracle_arch" -Wno-header-guard -Ddistances=c_distances \
     -c languages/levenshtein/c/levenshtein.c -o "$out/oracle.o"
-race_macro=RACE_${race^^}
-clang++-22 "${flags[@]}" -D"$race_macro" -DLEV_TOOLCHAIN="\"$toolchain\"" "${driver[@]}" "$out/oracle.o" \
+clang++-22 "${flags[@]}" "${race_flags[@]}" -DLEV_TOOLCHAIN="\"$toolchain\"" "${driver[@]}" "$out/oracle.o" \
     "${objects[@]}" -o "$out/compare"
 echo "Built $out/compare. Toolchain: $toolchain."
