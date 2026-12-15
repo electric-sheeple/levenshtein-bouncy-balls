@@ -125,3 +125,46 @@ Use `LEV_COMPARE_ROUTES=a2-width LEV_A2_BUILD=v4-256-r16 bench/build.sh multicor
 Use `a2-width-reverse` on even rounds to reverse the link order and candidate list.
 `d` means delay, `g` per-lane lookup, `1/2` the scan limit; the control repeats `d1`.
 The narrow `v4` builds restrict the library's SIMD packs but retain AVX-512 code generation.
+
+## Route C: numeric tiles
+
+[Route C](../experiments/route_c.cpp) builds on the idea of [tiled Wagner–Fischer](../experiments/runtime/levenshtein_tiled.cpp)
+by [@psychocoderHPC](https://github.com/psychocoderHPC), not the Myers bit update.
+It shares the tile traversal, not the score representation: CPU vectors hold byte
+increments relative to a tile corner; GPU threads hold absolute 32-bit scores.
+Of 355 nonblank, noncomment lines, 115 serve both, 120 the CPU and 120 the GPU
+(counting the cell updates and GPU packing offsets with their respective backends).
+One CPU worker and a team use the same code.
+
+[Time in µs per list](../results/route-c/compare.tsv), words / random letters.
+Route C was tuned on Freyja (Ryzen and Ada) and run unchanged on the other machines.
+
+| Executor | runtime-tiled | Route C | A2 |
+| --- | ---: | ---: | ---: |
+| Ryzen 9 9950X3D, OpenMP 1 | 865 / 1,060 | 433 / 644 | 305 / 401 |
+| Ryzen 9 9950X3D, OpenMP 16 | 447 / 584 | 53 / 65 | 47 / 56 |
+| RTX 2000E Ada, CUDA | 48,335 / 49,349 | 144 / 171 | 45 / 64 |
+| Core i9-10980XE, OpenMP 1 | 2,299 / 2,995 | 1,766 / 2,360 | 641 / 812 |
+| Core i9-10980XE, OpenMP 16 | 1,430 / 1,854 | 179 / 215 | 81 / 93 |
+| TITAN RTX, CUDA | 53,552 / 53,891 | 152 / 164 | 49 / 52 |
+| GB10, OpenMP 1 (X925) | 3,077 / 3,813 | 1,098 / 1,504 | 643 / 818 |
+| GB10, OpenMP 20 (X925 first) | 992 / 1,175 | 127 / 138 | 88 / 105 |
+| GB10, CUDA | 31,861 / 32,061 | 130 / 139 | 39 / 45 |
+
+Route C beats runtime-tiled but trails A2 on both inputs in every configuration.
+On words, C takes 1.12× the time of A2 on 16 Ryzen cores, 2.21× on 16 i9 cores
+and 1.44× on all 20 GB10 cores. The three GPU ratios range from 3.13× to 3.31×.
+
+In the [Freyja tuning runs](../results/route-c/choices.tsv) on words, one pair per
+CPU lane took 411 µs on 16 workers. Sharing a pair across lanes for large matrices
+let more workers participate. Fixed-stride assignment took 62 µs versus 54 with
+dynamic claims. On Ada, assigning a whole block to every pair took 444 µs versus
+144 when a warp handles pairs whose shorter word fits in 256 bytes.
+
+Use the [comparison build](../experiments/README.md) with
+`LEV_COMPARE=route-c;final;multicore;route-a1;route-a2;runtime-tiled` (omit
+`multicore;route-a1` for CUDA). Median of three run medians per round, then median
+across rounds: three CPU (twelve on the 16-worker Ryzen), two CUDA and two per choice.
+No accepted round incurred quota throttling. In the main comparison, the largest
+differences between Route C and its duplicate were on the 16-worker Ryzen:
+2.0% on words and 2.6% on letters.

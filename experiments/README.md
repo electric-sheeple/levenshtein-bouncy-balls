@@ -12,8 +12,9 @@ for a single checker (`LEV_EXPERIMENT`) or a list of competitors (`LEV_COMPARE`)
 | [`multicore`](multicore.cpp) | Route B: independent pair tiles | CPU |
 | [`route-a1`](route_a1.cpp) | CPU scan adapted to teams | CPU |
 | [`route-a2`](route_a2.cpp) | GPU wavefront adapted to CPU SIMD | CPU, GPU |
-| [`runtime-myers`](runtime/levenshtein.cpp) | René’s Myers implementation | CPU, GPU |
-| [`runtime-tiled`](runtime/levenshtein_tiled.cpp) | René’s tiled Wagner–Fischer | CPU, GPU |
+| [`route-c`](route_c.cpp) | [Numeric Wagner–Fischer tiles](../docs/forms.md#route-c-numeric-tiles) | CPU, CUDA |
+| [`runtime-myers`](runtime/levenshtein.cpp) | Myers by [@psychocoderHPC] | CPU, GPU |
+| [`runtime-tiled`](runtime/levenshtein_tiled.cpp) | Tiled Wagner–Fischer by [@psychocoderHPC] | CPU, GPU |
 | [`bddicken-rules`](bddicken-rules/two_rows.cpp) | Two-row Wagner–Fischer | Serial CPU |
 
 **For the closest comparison with bddicken/languages**, use
@@ -31,14 +32,14 @@ cmake --build build/a2
 build/a2/check "$words"
 
 cmake -S . -B build/team -DCMAKE_BUILD_TYPE=Release -DLEV_BACKEND=omp \
-    -DLEV_COMPARE='final;multicore;route-a1;route-a2;runtime-myers;runtime-tiled'
+    -DLEV_COMPARE='final;multicore;route-a1;route-a2;route-c;runtime-myers;runtime-tiled'
 cmake --build build/team -j
 OMP_NUM_THREADS=4 OMP_DYNAMIC=false taskset -c 0-3 build/team/bin/compare "$words"
 
 # Adapt 121 to your CUDA device. Use the same flags for a single checker.
 CC=gcc-15 CXX=g++-15 cmake -S . -B build/device -DCMAKE_BUILD_TYPE=Release -DLEV_BACKEND=cuda \
     -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 \
-    -DCMAKE_CUDA_ARCHITECTURES=121 -DLEV_COMPARE='final;blocks;route-a2;runtime-myers;runtime-tiled'
+    -DCMAKE_CUDA_ARCHITECTURES=121 -DLEV_COMPARE='final;blocks;route-a2;route-c;runtime-myers;runtime-tiled'
 cmake --build build/device -j
 build/device/bin/compare "$words"
 ```
@@ -54,7 +55,7 @@ Add single-file entries to [the catalog](entries.cmake); the driver needs no per
 
 ## Runtime selection
 
-`-DLEV_EXPERIMENT=runtime` builds René’s [dispatcher](runtime/dispatcher.cpp) and all
+`-DLEV_EXPERIMENT=runtime` builds the [dispatcher](runtime/dispatcher.cpp) by [@psychocoderHPC] and all
 applicable plugins beside `check`. Use `-DLEV_ALGORITHMS='Myers;WagnerFischerTiled'`
 to narrow the set. For a mixed CPU/CUDA build, use a fresh `build/runtime` directory, replace `-DLEV_BACKEND=cuda` with
 `-Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF` and replace `-DLEV_COMPARE=...` with
@@ -68,3 +69,5 @@ build/runtime/check --algorithm WagnerFischerTiled --backend cuda:nvidiaGpu:gpuC
 
 `LEV_ALGORITHM` and `LEV_ALPAKA_BACKEND` are the environment alternatives. The comparison
 driver selects each runtime entry before starting the timer.
+
+[@psychocoderHPC]: https://github.com/psychocoderHPC
