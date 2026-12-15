@@ -1,7 +1,7 @@
 # Build the static library `levenshtein` and the program `check` that checks its distances.
-# `LEV_ALGORITHMS` selects any combination of Myers, Fisher and FisherTiled (default: all three).
-# Myers and FisherTiled build one shared library for each CMake-enabled Alpaka API and select a
-# backend at runtime. Fisher is the CPU-only two_rows implementation.
+# `LEV_ALGORITHMS` selects any combination of Myers, WagnerFischer and WagnerFischerTiled (default: all three).
+# Myers and WagnerFischerTiled build one shared library for each CMake-enabled Alpaka API and select a
+# backend at runtime. WagnerFischer is the CPU-only two_rows implementation.
 # The launch options enable the backends.
 #
 #   CUDA + CPU:          cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=<for example 80>
@@ -13,8 +13,8 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "Maximum warps of a thread block on a GPU, capped by device properties")
-set(LEV_ALGORITHMS "Myers;Fisher;FisherTiled" CACHE STRING "Enabled algorithms: Myers, Fisher, FisherTiled")
-set(LEV_SOURCE "" CACHE STRING "Legacy single-source override: multicore.cpp or a file in forms/. Use LEV_ALGORITHMS for Myers, Fisher, FisherTiled.")
+set(LEV_ALGORITHMS "Myers;WagnerFischer;WagnerFischerTiled" CACHE STRING "Enabled algorithms: Myers, WagnerFischer, WagnerFischerTiled")
+set(LEV_SOURCE "" CACHE STRING "Legacy single-source override: multicore.cpp or a file in forms/. Use LEV_ALGORITHMS for Myers, WagnerFischer, WagnerFischerTiled.")
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 
 # Keep old algorithm source selectors working, but expose LEV_ALGORITHMS as the primary switch.
@@ -24,23 +24,23 @@ if(LEV_SOURCE)
     if(LEV_SOURCE_NAME STREQUAL "levenshtein.cpp")
         set(LEV_ALGORITHMS Myers)
     elseif(LEV_SOURCE_NAME STREQUAL "levenshtein_tiled.cpp")
-        set(LEV_ALGORITHMS FisherTiled)
+        set(LEV_ALGORITHMS WagnerFischerTiled)
     elseif(LEV_SOURCE_NAME STREQUAL "two_rows.cpp")
-        set(LEV_ALGORITHMS Fisher)
+        set(LEV_ALGORITHMS WagnerFischer)
     else()
         set(LEV_LEGACY_SOURCE "${LEV_SOURCE}")
     endif()
 endif()
 
 if(NOT LEV_LEGACY_SOURCE)
-    set(LEV_KNOWN_ALGORITHMS Myers Fisher FisherTiled)
+    set(LEV_KNOWN_ALGORITHMS Myers WagnerFischer WagnerFischerTiled)
     list(REMOVE_DUPLICATES LEV_ALGORITHMS)
     if(NOT LEV_ALGORITHMS)
-        message(FATAL_ERROR "LEV_ALGORITHMS is empty. Choose Myers, Fisher, or FisherTiled.")
+        message(FATAL_ERROR "LEV_ALGORITHMS is empty. Choose Myers, WagnerFischer, or WagnerFischerTiled.")
     endif()
     foreach(algorithm IN LISTS LEV_ALGORITHMS)
         if(NOT algorithm IN_LIST LEV_KNOWN_ALGORITHMS)
-            message(FATAL_ERROR "Unknown algorithm '${algorithm}'. Choose Myers, Fisher, or FisherTiled.")
+            message(FATAL_ERROR "Unknown algorithm '${algorithm}'. Choose Myers, WagnerFischer, or WagnerFischerTiled.")
         endif()
     endforeach()
 
@@ -55,11 +55,11 @@ if(NOT LEV_LEGACY_SOURCE)
 
     set(LEV_ALGORITHM_LIB_TARGETS "")
     foreach(algorithm IN LISTS LEV_ALGORITHMS)
-        if(algorithm STREQUAL "Fisher")
-            set(lib_target "levenshtein_fisher_alpaka_host")
-            add_library(${lib_target} SHARED two_rows/two_rows.cpp fisher_backend.cpp)
+        if(algorithm STREQUAL "WagnerFischer")
+            set(lib_target "levenshtein_wagner_fischer_alpaka_host")
+            add_library(${lib_target} SHARED two_rows/two_rows.cpp wagner_fischer_backend.cpp)
             target_include_directories(${lib_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-            target_compile_definitions(${lib_target} PRIVATE distances=fisher_distances)
+            target_compile_definitions(${lib_target} PRIVATE distances=wagner_fischer_distances)
             target_compile_features(${lib_target} PRIVATE cxx_std_20)
             target_compile_options(${lib_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=native>)
             if(TARGET alpaka::host)
@@ -70,7 +70,7 @@ if(NOT LEV_LEGACY_SOURCE)
             alpaka_finalize(${lib_target})
             set_target_properties(${lib_target} PROPERTIES
                 LINKER_LANGUAGE CXX
-                OUTPUT_NAME "levenshtein_alpaka_host_fisher")
+                OUTPUT_NAME "levenshtein_alpaka_host_wagner_fischer")
             list(APPEND LEV_ALGORITHM_LIB_TARGETS "${lib_target}")
         else()
             string(TOLOWER "${algorithm}" algorithm_lower)
@@ -79,7 +79,7 @@ if(NOT LEV_LEGACY_SOURCE)
                 set(file_suffix "")
             else()
                 set(algorithm_source "${CMAKE_CURRENT_SOURCE_DIR}/levenshtein_tiled.cpp")
-                set(file_suffix "_fisher_tiled")
+                set(file_suffix "_wagner_fischer_tiled")
             endif()
             foreach(api IN LISTS ALPAKA_API_LIST)
                 string(TOLOWER "${api}" api_lower)

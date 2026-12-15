@@ -114,14 +114,14 @@ void loadLibraries() {
 
     for (auto& algorithm : current.algorithms) {
         std::vector<std::string> files;
-        if (algorithm.name == "Fisher") {
-            files.push_back("liblevenshtein_alpaka_host_fisher.so");
+        if (algorithm.name == "WagnerFischer") {
+            files.push_back("liblevenshtein_alpaka_host_wagner_fischer.so");
         } else if (algorithm.name == "Myers") {
             for (auto const& api : runtimeApis)
                 files.push_back("liblevenshtein_alpaka_" + api + ".so");
-        } else if (algorithm.name == "FisherTiled") {
+        } else if (algorithm.name == "WagnerFischerTiled") {
             for (auto const& api : runtimeApis)
-                files.push_back("liblevenshtein_alpaka_" + api + "_fisher_tiled.so");
+                files.push_back("liblevenshtein_alpaka_" + api + "_wagner_fischer_tiled.so");
         } else {
             if (!current.errors.empty()) current.errors += '\n';
             current.errors += "Unknown Alpaka algorithm '" + algorithm.name + "'";
