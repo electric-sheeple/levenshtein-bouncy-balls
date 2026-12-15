@@ -124,8 +124,8 @@ void check_boundaries() {
         check({std::string(192 + 2 * tail, 'a') + shared, shared + std::string(192 + tail, 'b')});
     }
 
-    // A short pattern scans a much longer text. Exercise the last 39, 0 and 1
-    // columns after the bounded scan, with the useful matches far from the diagonal.
+    // End just before, at and after a section boundary, with the useful
+    // matches far from the diagonal.
     std::string alternating = "a";
     for (int i = 0; i < 160; ++i) alternating += "ba";
     for (int tail : {-1, 0, 1})
@@ -141,6 +141,22 @@ void check_boundaries() {
         group.back() = group.front();
         group[1] = group.front();
         std::rotate(group[1].begin(), group[1].begin() + length / 2, group[1].end());
+        check(group);
+    }
+
+    // A circular pack wraps, then a rectangle reads a prefix of the same masks.
+    // Change the pattern alphabet between calls. The text range ends at byte 255
+    // and is alternately disjoint from and overlapping the pattern range.
+    for (int base : {1, 253, 1}) {
+        Words group;
+        for (int i = 0; i < 9; ++i) {
+            auto& word = group.emplace_back(383 + i % 2, ' ');
+            for (char& byte : word) byte = static_cast<char>(base + random() % 3);
+        }
+        for (int length : {65, 80, 97}) {
+            auto& word = group.emplace_back(length, static_cast<char>(255));
+            word.front() = static_cast<char>(200);
+        }
         check(group);
     }
 

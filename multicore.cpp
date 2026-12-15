@@ -29,8 +29,10 @@ using Size = std::size_t;
 using Byte = unsigned char;
 using Bits = std::uint64_t;
 using Text = std::span<const Byte>;
-constexpr unsigned lanes = getArchSimdWidth<Bits>(api::host, deviceKind::cpu);
-constexpr unsigned flat_registers = 8;
+constexpr unsigned native = getArchSimdWidth<Bits>(api::host, deviceKind::cpu);
+// On a two-lane CPU, advance two independent registers per pack.
+constexpr unsigned lanes = native == 2 ? 4 : native;
+constexpr unsigned flat_registers = native == 2 ? 5 : 8;
 constexpr Size bits = 64;
 constexpr Size max_height = 16;
 constexpr Size blocks(Size length) { return divCeil(length, bits); }
@@ -94,6 +96,18 @@ ALPAKA_FN_INLINE V load(const typename V::value_type* address) {
     return v;
 }
 
+struct Masks {
+    const Bits* data;
+    Size width;
+};
+
+/// One worker can keep a circular group across adjacent tiles of the same launch.
+struct MaskCache {
+    const Word* group = nullptr;
+    Size rows = 0;
+    Masks masks{};
+};
+
 /// Patterns in a tile are a circular range of a group. A row holds the masks for one byte,
 /// in block order, with the same block of all the patterns contiguous.
 struct Tile {
@@ -106,19 +120,37 @@ struct Tile {
     }
 
     const Bits* masks(Size rows, Size width) const {
-        // Only rows that a text can read need clearing. Reuse storage, never match information.
+        // Clear only the rows that can be read. An empty text range requests
+        // a complete table for later tiles; zero never occurs in a C string.
         static thread_local std::vector<Bits> table;
         const Size pitch = rows * width;
         if (table.size() < 256 * pitch) table.resize(256 * pitch);
-        Byte lo = 255, hi = 0;
+        Byte lo = texts.empty() ? 1 : 255, hi = texts.empty() ? 255 : 0;
         for (const Word& text : texts)
             for (Byte c : text.bytes) {
                 lo = std::min(lo, c);
                 hi = std::max(hi, c);
             }
-        if constexpr (lanes >= 8) {
+        if constexpr (native >= 8) {
             // A comparison produces a whole block of matches if the text alphabet is compact.
             if (hi - lo < 64 && rows > 1) {
+                // In a wide alphabet, avoid comparing every block against bytes
+                // outside the pattern range. Clear those rows in bulk instead.
+                if (hi - lo >= 32) {
+                    Byte low = 255, high = 0;
+                    for (Size lane = 0; lane < count; ++lane)
+                        for (Byte c : pattern(lane).bytes) {
+                            low = std::min(low, c);
+                            high = std::max(high, c);
+                        }
+                    const unsigned begin_byte = std::clamp<unsigned>(low, lo, hi + 1);
+                    const unsigned end_byte = std::clamp<unsigned>(high + 1, begin_byte, hi + 1);
+                    std::fill_n(table.data() + lo * pitch, (begin_byte - lo) * pitch, Bits{});
+                    std::fill_n(table.data() + end_byte * pitch, (hi + 1 - end_byte) * pitch, Bits{});
+                    if (begin_byte == end_byte) return table.data();
+                    lo = begin_byte;
+                    hi = end_byte - 1;
+                }
                 for (Size lane = 0; lane < count; ++lane) {
                     const Text bytes = pattern(lane).bytes;
                     for (Size h = 0; h < rows; ++h) {
@@ -180,16 +212,24 @@ struct Tile {
                         result.put(batch[t], p, batch[t].size() + column.sum(p.slot % lanes, p.live()));
                     }
         };
-        if constexpr (Registers <= 2)
-            if (texts.size() == 2 && texts[0].size() == texts[1].size()) return scan(texts.first<2>());
-        for (const Word& text : texts) scan(std::span<const Word, 1>{&text, 1});
+        for (Size i = 0; i < texts.size();) {
+            if constexpr (Registers <= 2) {
+                if (i + 1 < texts.size() && texts[i].size() == texts[i + 1].size()) {
+                    scan(texts.subspan(i).first<2>());
+                    i += 2;
+                    continue;
+                }
+            }
+            scan(texts.subspan(i).first<1>());
+            ++i;
+        }
     }
 
     /// N adjacent text positions have independent carries. Give each block a constant
     /// index so the compiler can hold the active columns in registers for this section.
     template<Size Rows, Size N, bool Dual = false>
     static void section(Column* output, const Bits* table, Size pitch, const Byte* text, Size length,
-                        const Byte* other = nullptr) {
+                        const Byte* other, Size width) {
         std::array<Column, Rows> state;
         std::copy_n(output, Rows, state.begin());
         for (Size j = 0; j < length; j += N) {
@@ -211,7 +251,7 @@ struct Tile {
                         carry[0] = state[i].step(match, carry[0]);
                     } else {
                         for (Size k = 0; k < N; ++k)
-                            carry[k] = state[i].step(load<Pack>(row[k] + i * lanes), carry[k]);
+                            carry[k] = state[i].step(load<Pack>(row[k] + i * width), carry[k]);
                     }
                 };
                 (advance(h), ...);
@@ -220,74 +260,104 @@ struct Tile {
         std::copy_n(state.begin(), Rows, output);
     }
 
+    Masks scan_masks(Size rows, MaskCache* cache) const {
+        if constexpr (native == 2) {
+            if (cache && rows >= 6 && rows <= max_height && blocks(group.front().size()) == rows
+                && group.size() >= lanes && group.size() <= 4 * lanes) {
+                // Repeat the first lanes at the end so a load can cross the wrap.
+                // Only rectangles can request a shorter prefix of this same
+                // group, and their full packs never wrap around that prefix.
+                const Size width = group.size() + lanes - 1;
+                if (cache->group != group.data() || cache->rows != rows || cache->masks.width < width) {
+                    const Tile whole{{}, group, 0, width, rows};
+                    *cache = {group.data(), rows, {whole.masks(rows, width), width}};
+                }
+                return {cache->masks.data + first, cache->masks.width};
+            }
+            if (cache) cache->group = nullptr;
+        }
+        return {masks(rows, lanes), lanes};
+    }
+
     /// H = 0 selects a runtime loop for arbitrary heights.
     template<Size H>
-    void scan(Triangle result) const {
+    void scan(Triangle result, MaskCache* cache) const {
         const Size rows = H ? H : height;
-        const Bits* table = masks(rows, lanes);
+        const Masks table = scan_masks(rows, cache);
         for (const Word& text : texts) scan_text<H>(text, table, rows, result);
     }
 
     template<bool Dual = false>
-    Size bounded(const Word& text, const Bits* table, std::span<Column> state) const {
+    Size bounded(const Word& text, Masks table, std::span<Column> state) const {
         const Size rows = state.size();
-        constexpr Size width = Dual ? lanes / 2 + 1 : lanes;
+        const Size width = Dual ? lanes / 2 + 1 : table.width;
         Size j = 0;
         // S(i,j) = i+j-distance(i,j). Passing through row i costs at least
         // max(m-n+2j, n-m+2i) - S. Compare with max(m,n) in every lane.
         const Size n = text.size();
-        Size top = n, bottom = 0;
+        Size top = n, bottom = 0, shortest = pattern(0).size();
         for (Size i = 0; i < count; ++i) {
             const Size m = pattern(i).size();
+            shortest = std::min(shortest, m);
             top = std::max(top, n + n - std::min(n, m));
             bottom = std::max(bottom, m + m - std::min(n, m));
         }
-        constexpr Size steps = Dual ? 1 : 5, interval = Dual ? 48 : steps * 8;
+        constexpr Size steps = Dual ? 1 : 2, interval = Dual ? 48 : 20;
         std::array<Size, lanes> saved{};
-        Size first_block = 0, end = 0;
-        // The narrow scan leaves its partial section for scan_text. In the
-        // paired scan each step reads just one byte of each text, including the tail.
-        while (n - j >= (Dual ? 1 : interval)) {
-            const Size length = std::min(n - j, interval);
+        Size first_block = 0, end = 0, improvement = 0;
+        const Size gap = shortest - std::min(shortest, n);
+        while (n - j >= steps) {
+            const Size length = std::min(n - j, interval) / steps * steps;
             auto edge = saved;
+            // A completion via row i costs at most max(m+j, n+i) - S(i,j).
+            // Probe a full block near the final diagonal. Use the smallest
+            // saving over the pack. In the wide two-text scan the probe costs
+            // more than it saves, so retain the original upper bound there.
+            const Size probe = Dual ? 0 : std::min(shortest / bits, (j + gap + bits / 2) / bits);
             for (Size h = first_block; h < end; ++h) {
-                if (h != first_block && end == rows) break;
+                if (h != first_block && end == rows && h >= probe) break;
                 for (Size i = 0; i < lanes; ++i)
                     edge[i] += bits - state[h].sum(i, ~Bits{});
-                if (h == first_block && h + 1 < rows && 2 * j > top + std::ranges::max(edge)) {
+                if (h + 1 == probe) {
+                    const Size least = std::ranges::min(edge);
+                    const Size via = std::max(j + gap, probe * bits) - gap;
+                    if (least > via) improvement = std::max(improvement, least - via);
+                }
+                if (h == first_block && h + 1 < rows && 2 * j + improvement > top + std::ranges::max(edge)) {
                     saved = edge;
                     ++first_block;
                 }
             }
             // During the next interval S can increase by at most two per byte.
-            end = std::clamp(blocks(length + (bottom + std::ranges::max(edge)) / 2), end, rows);
+            end = std::clamp(blocks(length + (bottom - improvement + std::ranges::max(edge)) / 2), end, rows);
             static constexpr auto by_height = []<Size... I>(std::index_sequence<I...>) {
                 return std::array{&section<I + 1, steps, Dual>...};
             }(std::make_index_sequence<max_height>{});
             const auto run = by_height[end - first_block - 1];
-            run(state.data() + first_block, table + first_block * width, rows * width, text.bytes.data() + j,
-                length, Dual ? texts[1].bytes.data() + j : nullptr);
+            run(state.data() + first_block, table.data + first_block * width, rows * width, text.bytes.data() + j,
+                length, Dual ? texts[1].bytes.data() + j : nullptr, width);
             j += length;
         }
         return j;
     }
 
     template<Size H>
-    void scan_text(const Word& text, const Bits* table, Size rows, Triangle result) const {
+    void scan_text(const Word& text, Masks table, Size rows, Triangle result) const {
+        const Size width = native == 2 ? table.width : lanes;
         std::conditional_t<H == 0, std::vector<Column>, std::array<Column, H>> state;
         if constexpr (!H) state.resize(rows);
         Size j = 0;
-        if constexpr (H >= 6 && lanes <= 2) j = bounded(text, table, state);
-        if constexpr (H > 0) {
-            constexpr Size stride = lanes > 2 ? 1 : H <= 3 ? 2 : 3;
-            const Size length = (text.size() - j) / stride * stride;
-            section<H, stride>(state.data(), table, rows * lanes, text.bytes.data() + j, length);
-            j += length;
+        if constexpr (H >= 6 && native <= 2) j = bounded(text, table, state);
+        else if constexpr (H > 0) {
+            constexpr Size stride = native > 2 ? 1 : H <= 3 ? 2 : 3;
+            const Size length = text.size() / stride * stride;
+            section<H, stride>(state.data(), table.data, rows * width, text.bytes.data(), length, nullptr, width);
+            j = length;
         }
         for (; j < text.size(); ++j) {
             Carry carry{};
             for (Size h = 0; h < rows; ++h)
-                carry = state[h].step(load<Pack>(table + (text.bytes[j] * rows + h) * lanes), carry);
+                carry = state[h].step(load<Pack>(table.data + (text.bytes[j] * rows + h) * width), carry);
         }
         for (Size i = 0; i < count; ++i) {
             const Word& p = pattern(i);
@@ -306,7 +376,7 @@ struct Tile {
         const Bits* table = both.masks(height, lanes / 2 + 1);
         std::array<Column, max_height> state{};
         const Size n = texts.front().size();
-        bounded<true>(texts.front(), table, std::span{state}.first(height));
+        bounded<true>(texts.front(), {table, lanes / 2 + 1}, std::span{state}.first(height));
         for (Size t = 0; t < 2; ++t) {
             for (Size i = 0; i < count; ++i) {
                 Size score = n;
@@ -369,7 +439,7 @@ struct Tile {
 
     /// A word x^k settles its pairs by the number of occurrences of x in the other word.
     void runs(Triangle result) const {
-        if constexpr (lanes >= 8) {
+        if (native >= 8 && group.size() <= 3) {
             // Group writes by run. When the runs lead the input, each worker owns whole
             // result rows. One SIMD comparison counts matches in a block of bytes.
             for (const Word& run : group) {
@@ -400,12 +470,15 @@ struct Tile {
         }
     }
 
-    void evaluate(Triangle result) const {
+    void evaluate(Triangle result, MaskCache* cache) const {
         if (height == 0) return runs(result);
-        if (height == 1) return flat<flat_registers>(result);
-        if constexpr (lanes >= 4 && lanes % 2 == 0) {
+        if (height == 1) {
+            if (cache) cache->group = nullptr;
+            return flat<flat_registers>(result);
+        }
+        if constexpr (native >= 4 && lanes % 2 == 0) {
             if (height >= 6 && height <= max_height && count <= lanes / 2) {
-                if constexpr (lanes >= 8)
+                if constexpr (native >= 8)
                     if (texts.size() == 2) return paired(result);
                 static constexpr auto stripes = []<Size... I>(std::index_sequence<I...>) {
                     return std::array{&Tile::striped<I + 3>...};
@@ -416,7 +489,7 @@ struct Tile {
         static constexpr auto scans = []<Size... I>(std::index_sequence<I...>) {
             return std::array{&Tile::scan<I>...};
         }(std::make_index_sequence<max_height + 1>{});
-        (this->*scans[height < scans.size() ? height : 0])(result);
+        (this->*scans[height < scans.size() ? height : 0])(result, cache);
     }
 };
 
@@ -425,24 +498,26 @@ struct Solve {
                                  Size* next, Triangle result) const {
         // Take tiles in list order, even on runtimes that give each worker a local
         // range of dynamic blocks and steal only when that range is empty.
+        MaskCache cache;
+        const bool reuse = native == 2 && acc[layer::block].count().x() <= 2;
         for (Size i = acc[layer::block].idx().x(); i < count; i = onAcc::atomicAdd(acc, next, Size{1}))
-            tiles[i].evaluate(result);
+            tiles[i].evaluate(result, reuse ? &cache : nullptr);
     }
 };
 
 /// A batch of short texts amortizes mask construction without tying up one worker for long.
-Size batch_size(Words texts) {
+Size batch_size(Words texts, Size budget) {
     Size n = 1, bytes = texts.front().size();
-    while (n < texts.size() && bytes + texts[n].size() <= 384) bytes += texts[n++].size();
+    while (n < texts.size() && bytes + texts[n].size() <= budget) bytes += texts[n++].size();
     return n;
 }
 
-void rectangle(std::vector<Tile>& tiles, Words patterns, Words texts) {
+void rectangle(std::vector<Tile>& tiles, Words patterns, Words texts, Size budget) {
     for (Size k = 0; k < patterns.size(); k += lanes) {
         const Size count = std::min<Size>(lanes, patterns.size() - k);
         for (Size j = 0; j < texts.size();) {
             // A partial pack can use both stripes for a single text.
-            const Size n = count == lanes ? batch_size(texts.subspan(j)) : 1;
+            const Size n = count == lanes ? batch_size(texts.subspan(j), budget) : 1;
             tiles.push_back({texts.subspan(j, n), patterns, k, count, blocks(patterns[k].size())});
             j += n;
         }
@@ -457,6 +532,15 @@ void solve(char** input, Triangle result) {
     auto rest = std::ranges::partition(words, &Word::uniform);
     std::ranges::sort(rest, std::greater{}, &Word::size);
     const Words texts{rest};
+    constexpr auto backend = std::get<0>(onHost::allBackends(onHost::enabledDeviceSpecs, exec::enabledExecutors));
+    static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
+    static auto queue = device.makeQueue(queueKind::blocking);
+    constexpr auto executor = getExecutor(backend);
+    const Size concurrency = device.getConcurrency(executor);
+    // With one worker there is no reason to split a pack's texts across tiles.
+    // With many workers, cap the bytes per tile to keep the longest jobs short.
+    const Size rectangle_budget = concurrency == 1 ? ~Size{} : concurrency <= 8 ? 640 : 384;
+
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
 
@@ -475,13 +559,13 @@ void solve(char** input, Triangle result) {
         // count. Turn the remaining rectangle round instead of scanning a near-empty register.
         for (Words longer : groups) {
             const Size full = longer.size() / lanes * lanes;
-            rectangle(tiles, longer.first(full), group);
-            rectangle(tiles, group, longer.subspan(full));
+            rectangle(tiles, longer.first(full), group, rectangle_budget);
+            rectangle(tiles, group, longer.subspan(full), rectangle_budget);
         }
         groups.push_back(group);
         // For an odd group each owner has the same number of pairs. Two adjacent
         // half packs can advance together if all columns have the same height and length.
-        const bool pair = lanes >= 8 && n % 2 != 0 && n <= lanes + 1 && height >= 6 && height <= max_height
+        const bool pair = native >= 8 && n % 2 != 0 && n <= lanes + 1 && height >= 6 && height <= max_height
                           && group.front().size() == group.back().size();
         for (Size rank = 0; rank < n; rank += pair ? 2 : 1) {
             const Size batch = pair && rank + 1 < n ? 2 : 1;
@@ -515,8 +599,11 @@ void solve(char** input, Triangle result) {
         const Words patterns = remaining.first(n);
         remaining = remaining.subspan(n);
         const Size end = texts.size() - remaining.size() - 1;
+        // More independent columns per text mean fewer bytes per tile.
+        const Size limit = native == 2 ? 384 : used > 2 * lanes ? 640 : 1024;
+        const Size budget = concurrency == 1 ? ~Size{} : limit;
         for (Size i = 0; i < end;) {
-            Size batch = i < start ? batch_size(texts.subspan(i, start - i)) : std::min<Size>(6, end - i);
+            Size batch = batch_size(texts.subspan(i, end - i), budget);
             if (used <= 2 * lanes && batch == 1 && i + 1 < end && texts[i].size() == texts[i + 1].size())
                 batch = 2;
             tiles.push_back({texts.subspan(i, batch), patterns, 0, used, 1});
@@ -525,7 +612,9 @@ void solve(char** input, Triangle result) {
     }
     const Words runs = Words{words}.first(words.size() - texts.size());
     if (!runs.empty()) {
-        if constexpr (lanes >= 8) {
+        // Multiple writers benefit from owning separate result rows. One
+        // worker can count all run bytes in a single pass over each text.
+        if (native >= 8 && concurrency > 1) {
             for (Size i = 0; i < runs.size(); i += 3)
                 tiles.push_back({words, runs.subspan(i, std::min<Size>(3, runs.size() - i)), 0, 0, 0});
         } else {
@@ -534,15 +623,12 @@ void solve(char** input, Triangle result) {
         }
     }
 
-    constexpr auto backend = std::get<0>(onHost::allBackends(onHost::enabledDeviceSpecs, exec::enabledExecutors));
-    static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
-    static auto queue = device.makeQueue(queueKind::blocking);
-    constexpr auto executor = getExecutor(backend);
-    const Size workers = std::min<Size>(tiles.size(), device.getConcurrency(executor));
+    const Size workers = std::min<Size>(tiles.size(), concurrency);
     // A group of similar tiles can straddle two waves. Reverse alternate waves
     // to separate such tiles in the queue, without estimating or sorting their costs.
-    for (Size i = workers; i < tiles.size(); i += 2 * workers)
-        std::reverse(tiles.begin() + i, tiles.begin() + std::min(i + workers, tiles.size()));
+    if constexpr (native >= 4)
+        for (Size i = workers; i < tiles.size(); i += 2 * workers)
+            std::reverse(tiles.begin() + i, tiles.begin() + std::min(i + workers, tiles.size()));
     alignas(getCachelineSize(api::host, deviceKind::cpu)) Size next = workers;
     queue.enqueue(onHost::ThreadSpec{Vec{workers}, Vec{Size{1}}, executor},
                   KernelBundle{Solve{}, tiles.data(), tiles.size(), &next, result});
