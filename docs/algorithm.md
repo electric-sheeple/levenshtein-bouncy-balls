@@ -29,7 +29,7 @@ A CPU puts the patterns across its lanes. Every other device puts the blocks acr
 | --- | --- | --- |
 | Across the lanes | The blocks of one pattern | The patterns of one text |
 | In a loop | The text bytes | The blocks of a pattern and the text bytes |
-| Across the threads | One pair for each warp | One text for each thread block of the executor |
+| Across the threads | One pair for each warp | One text for each grid thread of the executor |
 | Block | 32 bits | 64 bits |
 
 ## The GPU placement
@@ -42,7 +42,7 @@ A CPU puts the patterns across its lanes. Every other device puts the blocks acr
 - A panel holds 32 pattern bytes for each lane: 1,024 bytes on a warp of 32 lanes.
 - The next panel takes the horizontal differences of the last lane: two bits for each text byte, in a boundary buffer.
 - Two boundary buffers alternate. A barrier of the thread block separates consecutive panels.
-- If the list has two or more words above one panel, each thread block holds one warp. Else a thread block holds up to `LEV_WARPS_PER_BLOCK` warps.
+- If the list has two or more words above one panel, each thread block holds one warp. Else `makeFrameSpec` chooses up to `LEV_WARPS_PER_BLOCK` warps per block from the device properties.
 - The longer word is the pattern if one panel holds it. The shorter text then gives fewer ticks.
 - A shuffle reduction gives the sum of the warp to lane zero. Lane zero writes the distance in the input order.
 - The program sorts the words by decreasing length. The first pair ranks hold the longest words.
@@ -67,7 +67,7 @@ The program has one host-to-device transfer and one kernel launch:
 
 - The patterns of a text go across the lanes of an `alpaka::Simd` pack. The blocks of a pattern stay in a loop.
 - One scan of a text compares it with all patterns of a pack.
-- The texts go across the thread blocks of the executor, the longest texts first. Each thread takes the next free text.
+- The texts go across the grid threads of the executor, the longest texts first. Each thread takes the next free text.
 - In the CPU race, the serial executor of alpaka runs all texts on one thread.
 
 The program prepares the list in one pass over its bytes:

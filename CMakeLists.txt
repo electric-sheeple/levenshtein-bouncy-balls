@@ -12,7 +12,7 @@ cmake_minimum_required(VERSION 3.25)
 project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
-set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
+set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "Maximum warps of a thread block on a GPU, capped by device properties")
 set(LEV_ALGORITHMS "Myers;Fisher;FisherTiled" CACHE STRING "Enabled algorithms: Myers, Fisher, FisherTiled")
 set(LEV_SOURCE "" CACHE STRING "Legacy single-source override: multicore.cpp or a file in forms/. Use LEV_ALGORITHMS for Myers, Fisher, FisherTiled.")
 add_subdirectory("${LEV_ALPAKA}" alpaka)

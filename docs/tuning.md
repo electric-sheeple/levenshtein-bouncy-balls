@@ -7,8 +7,9 @@
 
 `LEV_WARPS_PER_BLOCK` is a cache variable of [`CMakeLists.txt`](../CMakeLists.txt). Its default is 1.
 The CMake file gives it to the source as a compile definition of the same name. The source has the same default.
-It sets the most warps of a thread block. An executor with smaller thread blocks gets fewer.
-If the list has two or more words above one panel, each thread block holds one warp.
+`makeFrameSpec` chooses the frame from the device properties (warp size, multiprocessor count, shared memory)
+and caps the warps per block by this value. If the list has two or more words above one panel, each thread block
+holds one warp.
 
 ```bash
 cmake -S . -B build/cuda -DLEV_WARPS_PER_BLOCK=4 …   # the CMake file alone
