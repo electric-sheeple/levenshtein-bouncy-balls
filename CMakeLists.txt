@@ -1,6 +1,6 @@
 # Build the static library `levenshtein` and the program `check` that checks its distances.
-# `levenshtein.cpp` builds one shared library for each CMake-enabled Alpaka API and selects a
-# backend at runtime. The launch options enable the backends.
+# `levenshtein.cpp` and `levenshtein_tiled.cpp` build one shared library for each CMake-enabled
+# Alpaka API and select a backend at runtime. The launch options enable the backends.
 #
 #   CUDA + CPU:          cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=<for example 80>
 #                              -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF
@@ -11,11 +11,13 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
-set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, multicore.cpp or a file in forms/")
+set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, levenshtein_tiled.cpp, multicore.cpp or a file in forms/")
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 get_filename_component(LEV_SOURCE_NAME "${LEV_SOURCE}" NAME)
 
-if(LEV_SOURCE_NAME STREQUAL "levenshtein.cpp")
+set(LEV_RUNTIME_SOURCES levenshtein.cpp levenshtein_tiled.cpp)
+
+if(LEV_SOURCE_NAME IN_LIST LEV_RUNTIME_SOURCES)
     set(LEV_ALPAKA_LIB_TARGETS "")
     set(LEV_ALPAKA_BUILT_APIS "")
     set(ALPAKA_API_LIST Host Cuda Hip OneApi)
@@ -23,7 +25,7 @@ if(LEV_SOURCE_NAME STREQUAL "levenshtein.cpp")
         string(TOLOWER "${api}" api_lower)
         if(TARGET alpaka::${api_lower})
             set(lib_target "levenshtein_alpaka_${api_lower}")
-            add_library(${lib_target} SHARED levenshtein.cpp)
+            add_library(${lib_target} SHARED "${LEV_SOURCE}")
             target_include_directories(${lib_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
             target_compile_definitions(${lib_target} PRIVATE
                 ALPAKA_USE_API=${api}
@@ -57,7 +59,7 @@ endif()
 add_executable(check check.cpp)
 target_compile_features(check PRIVATE cxx_std_20)
 target_link_libraries(check PRIVATE levenshtein)
-if(LEV_SOURCE_NAME STREQUAL "levenshtein.cpp")
+if(LEV_SOURCE_NAME IN_LIST LEV_RUNTIME_SOURCES)
     target_compile_definitions(check PRIVATE LEV_RUNTIME_BACKEND)
     add_dependencies(check ${LEV_ALPAKA_LIB_TARGETS})
 endif()
