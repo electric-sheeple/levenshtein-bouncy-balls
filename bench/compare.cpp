@@ -43,6 +43,9 @@ int levenshtein_distance(const char*, const char*); // The two-row Wagner–Fisc
 #ifdef WITH_PATTERNS
 decltype(distances) patterns_list;
 #endif
+#ifdef WITH_ROUTE_B
+decltype(distances) route_b_list;
+#endif
 #ifdef WITH_ELIANCODE
 decltype(distances) eliancode_list;
 #endif
@@ -225,6 +228,9 @@ void compare(std::string_view label, Words& words) {
         {"alpaka", distances}, {"alpaka-control", distances},
 #ifdef WITH_PATTERNS
         {"patterns", patterns_list},
+#endif
+#ifdef WITH_ROUTE_B
+        {"route-b", route_b_list},
 #endif
 #ifdef RACE_CPU
         {"bitemyapp", bitemyapp_list},

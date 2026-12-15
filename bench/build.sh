@@ -11,6 +11,8 @@
 #   - rustc 1.97 or later. RUSTC names the compiler. The default is rustc-1.97.
 # Requirements of the multicore race:
 #   - OpenMP. Set LEV_ALPAKA_ONLY=1 to build just the candidate and its control.
+#   - LEV_COMPARE_ROUTES=1 compares A1, the original CPU form and Route B.
+#     Set it to serial for the same entries with the serial executor (use one thread).
 # Requirements of both CPU races:
 #   - On x86-64, Python 3 for the eliancode kernels.
 # Requirements of the GPU race:
@@ -89,12 +91,22 @@ eliancode() {
 }
 
 multicore() {
-    library levenshtein clang-22 clang++-22 -DLEV_SOURCE=multicore.cpp "$@" -Dalpaka_DEP_OMP=ON
+    local source=multicore.cpp omp=ON
+    if [[ ${LEV_COMPARE_ROUTES:-0} != 0 ]]; then
+        source=experiments/route_a1.cpp
+        if [[ $LEV_COMPARE_ROUTES == serial ]]; then omp=OFF; fi
+    fi
+    library levenshtein clang-22 clang++-22 -DLEV_SOURCE="$source" "$@" -Dalpaka_DEP_OMP="$omp"
     objects+=(-fopenmp -pthread)
     if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
-        library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP=ON
+        library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP="$omp"
         driver+=(-DWITH_PATTERNS)
-        eliancode
+        if [[ ${LEV_COMPARE_ROUTES:-0} != 0 ]]; then
+            library route_b clang-22 clang++-22 "$@" -DLEV_SOURCE=multicore.cpp -Dalpaka_DEP_OMP="$omp"
+            driver+=(-DWITH_ROUTE_B)
+        else
+            eliancode
+        fi
     fi
 }
 
