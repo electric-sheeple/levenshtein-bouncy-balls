@@ -18,10 +18,11 @@ from entries import RACES, RUNS, medians, read_times
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "docs/map/data.json"
-MATCHED = "results/route-c/compare.tsv"
+MATCHED = {mode: f"results/myers-packed/{mode}.tsv" for mode in ("changed", "repeat")}
 VARIANTS = {"a1": "route-a1", "b": "multicore", "a2": "route-a2", "c": "route-c",
-            "final": "final", "runtime": "runtime-tiled", "control": "route-c-control"}
+            "final": "final", "mp": "runtime-myers-packed", "control": "runtime-myers-packed-control"}
 GPUS = {"rtx-2000e-ada": "ada", "titan-rtx": "titan", "gb10": "gb10-gpu"}
+TEAMS = {"ryzen": (1, 8, 16), "i9": (1, 8, 16), "gb10": (1, 10, 20)}
 INPUTS = ("words", "letters")
 
 
@@ -71,12 +72,17 @@ def multicore(target, name):
     return Trial(source, target, medians(runs), 1)
 
 
-def matched():
+def matched(source):
     runs = {}
-    for trial in trials(MATCHED):
+    for trial in trials(source):
+        if trial.rounds != 4 or trial.target in runs:
+            raise ValueError(f"{source}: expected four rounds for {trial.target}")
         routes = [k for k in VARIANTS if trial.target not in GPUS.values() or k not in ("a1", "b")]
         times = {case: {k: trial.times[case, VARIANTS[k]] for k in routes} for case in INPUTS}
         runs[trial.target] = {"rounds": trial.rounds, **times}
+    expected = {f"{cpu}-{n}" for cpu, counts in TEAMS.items() for n in counts} | set(GPUS.values())
+    if expected != runs.keys():
+        raise ValueError(f"{source}: missing or unexpected targets: {expected ^ runs.keys()}")
     return runs
 
 
@@ -173,13 +179,16 @@ def render():
     def encode(value):
         return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
-    runs = ",\n".join(f'    "{key}": {encode(row)}' for key, row in matched().items())
+    protocols = []
+    for mode, path in MATCHED.items():
+        rows = ",\n".join(f'      "{key}": {encode(row)}' for key, row in matched(path).items())
+        protocols.append(f'    "{mode}": {{\n' + rows + '\n    }')
     sections = []
     for key, rows in sorted(comparisons().items()):
         records = ",\n".join("      " + encode(row) for row in rows)
         sections.append(f'    "{key}": [\n{records}\n    ]')
-    return ('{\n  "source": ' + encode(MATCHED) + ',\n  "variants": ' + encode(VARIANTS)
-            + ',\n  "runs": {\n' + runs + '\n  },\n  "probes": {\n' + ",\n".join(sections) + '\n  }\n}\n')
+    return ('{\n  "sources": ' + encode(MATCHED) + ',\n  "variants": ' + encode(VARIANTS)
+            + ',\n  "runs": {\n' + ',\n'.join(protocols) + '\n  },\n  "probes": {\n' + ",\n".join(sections) + '\n  }\n}\n')
 
 
 if __name__ == "__main__":

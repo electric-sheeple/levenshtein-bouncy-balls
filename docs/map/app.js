@@ -1,12 +1,13 @@
 import { choices } from './choices.js';
+import { packed } from './packed.js';
 import { scene, hardware, partName } from './diagram.js';
-import { method, related } from './notes.js';
+import { method, related, packedSource } from './notes.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main');
 const root = 'https://github.com/electric-sheeple/levenshtein-bouncy-balls';
-const source = path => root + '/blob/0eefe0c78a6c7cda53a290b1a9c1f1c021de924c/' + path;
-const routes = {a1: 'Pattern bands', b: 'Pair tiles', a2: 'Block wavefront', c: 'Numeric tiles'};
+const source = path => root + '/blob/eb39f00bd5ee50e8f0efc6625e5bc17d4e33af9e/' + path;
+const routes = {a1: 'Pattern bands', b: 'Pair tiles', a2: 'Block wavefront', c: 'Numeric tiles', mp: 'MyersPacked'};
 const stages = {P: 'Pairs', J: 'Jobs', L: 'Lanes', U: 'Update', R: 'Result'};
 const devices = {
   ryzen: ['Ryzen 9 9950X3D', 1, 8, 16], i9: ['Core i9-10980XE', 1, 8, 16],
@@ -31,8 +32,15 @@ const option = (id, name, active) => `<option value="${id}"${active === id ? ' s
 const options = (values, active) => Object.entries(values).map(([v,n]) => option(v,n,active)).join('');
 const cpuOnly = ['J2','J3','J4','J5','J6','L1','L2','L3','L5','L6','U4','U5','U6'];
 const gpuOnly = ['J7','L7'];
-const supports = (c, gpu) => !(gpu ? cpuOnly : gpuOnly).includes(c.id);
-const supportsRoute = (r, gpu) => !gpu || r === 'a2' || r === 'c';
+const supportsRoute = (r, gpu) => !gpu || ['a2','c','mp'].includes(r);
+const applicable = (c, r, gpu) => r === 'mp' ? Boolean(packed[c.id]?.[gpu ? 'gpu' : 'cpu']) :
+  c.routes.includes(r) && supportsRoute(r, gpu) && !(gpu ? cpuOnly : gpuOnly).includes(c.id);
+const unavailable = (c, gpu) => packed[c.id] ? (gpu ? 'CPU only' : 'GPU only') : 'Not mapped';
+function forRoute(c, route, gpu) {
+  const mp = packed[c.id];
+  if (route !== 'mp' || !mp) return c;
+  return {...c, ...mp, parts: (gpu && mp.gpuParts) || mp.parts || c.parts};
+}
 const icons = {
   cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6"/>',
   next: '<path d="M7 5l9 7-9 7zM18 5v14"/>', prev: '<path d="M17 5l-9 7 9 7zM6 5v14"/>',
@@ -46,9 +54,9 @@ const icons = {
 const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[id]}</svg>`;
 let data, state, current, tick, timer, feedback;
 const findChoice = (id, route, target) => {
-  const match = c => c.routes.includes(route) && supports(c,target.gpu);
+  const match = c => applicable(c,route,target.gpu);
   if (Object.hasOwn(choiceById,id) && match(choiceById[id])) return id;
-  const preferred = {a1:'L1', b:'L3', a2:'L4', c:target.gpu ? 'L7' : 'L6'}[route];
+  const preferred = {a1:'L1', b:'L3', a2:'L4', c:target.gpu ? 'L7' : 'L6', mp:target.gpu ? 'L4' : 'L6'}[route];
   const same = choices.filter(c => match(c) && c.id[0] === id?.[0]);
   return same.find(c => c.id === preferred)?.id || same[0]?.id || preferred;
 };
@@ -61,7 +69,7 @@ function readState() {
   const r = p.get('route') || requested?.routes?.find(id => supportsRoute(id,target.gpu));
   const route = Object.hasOwn(routes,r) && supportsRoute(r, target.gpu) ? r : target.gpu ? 'a2' : 'b';
   return {page: nav.includes(section) ? section : nav[0], target: target.id, route,
-    choice: findChoice(p.get('choice'), route, target), input: p.get('input') === 'letters' ? 'letters' : 'words',
+    choice: findChoice(p.get('choice'), route, target), mode: p.get('mode')==='repeat' ? 'repeat' : 'changed', input: p.get('input') === 'letters' ? 'letters' : 'words',
     layout: p.get('layout')==='1'?'1':'', relative: p.get('relative') === '1' ? '1' : '', probe: p.get('probe') || '', step: p.get('step') || ''};
 }
 function href(change) {
@@ -71,7 +79,7 @@ function href(change) {
 function go(change, scroll = false) {
   const focus = document.activeElement;
   const restore = focus?.id || '';
-  const token = ['route','stage','input'].find(k => focus?.dataset[k]);
+  const token = ['route','stage','mode'].find(k => focus?.dataset[k]);
   history.pushState(null, '', href({probe:'',step:'', layout:'',...change}));
   render();
   if (scroll) window.scrollTo(0,0);
@@ -79,10 +87,13 @@ function go(change, scroll = false) {
   else if (token) document.querySelector(`[data-${token}="${focus.dataset[token]}"]`)?.focus({preventScroll:true});
 }
 function choiceLink(c, route = state.route, target = targets[state.target]) {
-  if (!supports(c,target.gpu) || (target.gpu && !c.routes.some(r => supportsRoute(r,true)))) {
-    target = target.gpu ? targets['ryzen-16'] : targets.ada;
+  if (!applicable(c,route,target.gpu)) {
+    if (applicable(c,route,!target.gpu)) target = target.gpu ? targets['ryzen-16'] : targets.ada;
+    else {
+      if (!c.routes.some(r=>applicable(c,r,target.gpu))) target = target.gpu ? targets['ryzen-16'] : targets.ada;
+      route = c.routes.find(r=>applicable(c,r,target.gpu));
+    }
   }
-  if (!c.routes.includes(route) || !supportsRoute(route,target.gpu)) route = c.routes.find(r=>supportsRoute(r,target.gpu));
   return href({page:'explorer', choice:c.id, route, target:target.id, probe:'',step:'',layout:''});
 }
 const inputs = () => `<label class="picker">Input<select id="input">
@@ -97,8 +108,17 @@ function filters(t) {
     ${inputs()}</div>`;
 }
 
+function warmup() {
+  const repeat = state.mode === 'repeat';
+  return `<div class="warmup"><b>Warm-up</b><div role="group" aria-label="List used for warm-up">
+    <button data-mode="changed" aria-pressed="${!repeat}">Changed list</button>
+    <button data-mode="repeat" aria-pressed="${repeat}">Same list</button>
+    </div><span>${repeat ? 'Repeat call: MP reuses its plan and, on GPU, some answers.' :
+      'Reversing each word makes MP rebuild its plan.'} <a href="${href({page:'method'})}">Why?</a></span></div>`;
+}
+
 function race(t) {
-  const results = data.runs[t.id][state.input];
+  const results = data.runs[state.mode][t.id][state.input];
   const best = Math.min(...Object.keys(routes).map(r=>results[r] ?? Infinity));
   return `<div class="routes" role="group" aria-label="Select an implementation. Times per list; lower is better">
     ${Object.entries(routes).map(([r,title]) => {
@@ -106,21 +126,21 @@ function race(t) {
       return `<button data-route="${r}" class="route-${r}" aria-pressed="${state.route === r}" ${time ? '' : 'disabled'}>
         ${tag(r)}<span class="route-name">${title}</span>
         <span class="time">${time ? fmt(time)+' <small>µs</small>' : '<small>CPU only</small>'}</span>
-        ${time === best ? `<span class="fast">${icon('flag')} Lowest</span>` : ''}</button>`;
+        ${time === best ? `<span class="fast${time>=100?' compact':''}" title="Lowest time">${icon('flag')} Lowest</span>` : ''}</button>`;
     }).join('')}</div>`;
 }
 
 function explorer(t) {
-  const choice = choiceById[state.choice], r = state.route;
-  const available = choices.filter(c => c.routes.includes(r) && supports(c,t.gpu));
+  const r = state.route, choice = forRoute(choiceById[state.choice],r,t.gpu);
+  const available = choices.filter(c => applicable(c,r,t.gpu));
   current = scene(choice, r, t, state.layout==='1');
   tick = state.step !== '' && Number.isInteger(+state.step) && +state.step >= 0 && +state.step <= current.max
     ? +state.step : current.initial;
   const group = choice.id[0];
   const width = t.gpu ? '32-thread warps' : (t.device === 'gb10' ? '128-bit' : '512-bit') + ' SIMD';
   return `<div class="heading"><div><h1>Levenshtein, lane by lane<span>.</span></h1>
-    <p>Pick a route. Each time covers all 2,556 pairs of 72 words.</p></div>${filters(t)}</div>
-    ${race(t)}
+    <p>Pick a route. Times cover all 2,556 pairs of 72 words.</p></div>${filters(t)}</div>
+    ${warmup()}${race(t)}
     <div class="workspace route-${r}">
       <section class="algorithm" aria-label="Algorithm example">
         <div class="steps" role="group" aria-label="Algorithm stage">
@@ -153,23 +173,47 @@ function explorer(t) {
       <div class="choice-pick">
         <label for="choice">${icon('list')} Decision</label>
         <select id="choice">${Object.entries(stages).map(([k,title]) => {
-          const opts = available.filter(c=>c.id[0]===k).map(c=>option(c.id,c.id+' · '+c.title,choice.id)).join('');
+          const opts = (r === 'mp' ? choices : available).filter(c=>c.id[0]===k).map(c =>
+            applicable(c,r,t.gpu) ? option(c.id,c.id+' · '+c.title,choice.id)
+            : `<option disabled>${c.id} · ${c.title} (${unavailable(c,t.gpu)})</option>`).join('');
           return opts ? `<optgroup label="${title}">${opts}</optgroup>` : '';
         }).join('')}</select>
+        ${r === 'mp' ? `<span class="muted">${available.length} of 27 mapped on ${t.gpu?'GPU':'CPU'}</span>` : ''}
         <a href="${href({page:'decisions'})}">All 27 decisions</a>
       </div>
       <div class="story">
         <div><h2>${choice.question}</h2><p>${choice.explanation}</p>
         <h3>Where hardware matters</h3><p>${choice.hardware}</p>
-        <div class="links">${choice.sources.map(([label, path])=>`<a href="${source(path)}">${icon('book')}${label}</a>`).join('')}</div>
+        <div class="links">${choice.sources.map(([label, path])=>`<a href="${r === 'mp' ? packedSource+'#'+path : source(path)}">${icon('book')}${label}</a>`).join('')}</div>
         </div><div id="evidence">${evidence(choice,t)}</div>
       </div>
     </section>
     <div class="under">Route times are medians for the full list, not animation speeds. Lower is better.
-      <a href="${source(data.source)}">Matched TSV</a> · <a href="${href({page:'method'})}">Method</a></div>`;
+      <a href="${source(data.sources[state.mode])}">Matched TSV</a> · <a href="${href({page:'method'})}">Method</a></div>`;
+}
+
+function timingBar(label, value, max) {
+  return `<div class="bar"><span>${label}</span><b>${fmt(value)} µs</b>
+    <i><s style="width:${value/max*100}%"></s></i></div>`;
+}
+
+function packedEvidence(t) {
+  const value = mode => data.runs[mode][t.id][state.input].mp;
+  const max = Math.max(value('changed'),value('repeat'));
+  return `<h3>${icon('chart')} MyersPacked · whole call</h3>
+    <p>${targetTitle(t)} · ${state.input==='words'?'words':'random letters'}</p>
+    ${timingBar('Changed list', value('changed'), max)}
+    ${timingBar('Same list', value('repeat'), max)}
+    <p>These times compare warm-ups, not a switch for this decision.
+    ${t.gpu ? 'With identical input MP can reuse prepared masks and replay the host’s shortcut answers. The kernels still scan unresolved pairs.'
+    : 'With identical input MP can reuse its batches, masks and shortcut metadata. It still runs the scans.'}</p>
+    <div class="links"><a href="${source(data.sources.changed)}">Changed TSV</a>
+      <a href="${source(data.sources.repeat)}">Same TSV</a>
+      <a href="${href({page:'related'})}">@psychocoderHPC · PR #9</a></div>`;
 }
 
 function evidence(c,t) {
+  if (state.route === 'mp') return packedEvidence(t);
   const list = data.probes[c.id] || [];
   if (!list.length) return `<h3>What we can count</h3><p>${c.evidence}</p>
     <p class="muted">No timing isolates this decision. The route times above include other changes.</p>`;
@@ -179,8 +223,7 @@ function evidence(c,t) {
   const row = list[+state.probe] && state.probe ? list[+state.probe] : defaultRow;
   const [a,b] = row[state.input];
   const diff = (b/a-1)*100;
-  const bar = (label,v) => `<div class="bar"><span>${label}</span><b>${fmt(v)} µs</b>
-    <i><s style="width:${v/Math.max(a,b)*100}%"></s></i></div>`;
+  const bar = (label,v) => timingBar(label,v,Math.max(a,b));
   return `<div class="line"><h3>${icon('chart')} ${scopes[row.kind]}</h3>
       <span class="delta">${diff>0?'+':''}${diff.toFixed(1)}% time</span></div>
     <p>${state.input==='letters'?'<strong>Words baseline:</strong> ':''}${c.evidence}</p>
@@ -226,42 +269,65 @@ function play() {
   timer = setInterval(step, 750);
 }
 
-function decisionRows(items) {
-  return items.map(c => `<a href="${choiceLink(c)}" class="decision">
-    <span class="key-id">${c.id}</span>
-    <span class="decision-name"><b>${c.title}</b><span>${c.question}</span></span>
-    <span class="tags">${c.routes.map(tag).join('')}</span>
-    <span class="scope">${scopes[c.scope]}</span>
-    </a>`).join('');
+function decisionRows(items, route = '', target = targets[state.target]) {
+  return items.map(c => {
+    const mp = route === 'mp';
+    const inactive = mp && !applicable(c,'mp',target.gpu);
+    const question = forRoute(c,route,target.gpu).question;
+    const label = inactive ? unavailable(c,target.gpu) :
+      mp ? 'Mapped in source' : scopes[c.scope];
+    const badges = mp ? ['mp'] : [...c.routes, ...(!route && packed[c.id] ? ['mp'] : [])];
+    const body = `<span class="key-id">${c.id}</span>
+      <span class="decision-name"><b>${c.title}</b><span>${question}</span></span>
+      <span class="tags">${badges.map(tag).join('')}</span><span class="scope">${label}</span>`;
+    const linkRoute = route || c.routes.find(r=>applicable(c,r,target.gpu)) || c.routes[0];
+    return inactive ? `<div class="decision inactive" aria-disabled="true">${body}</div>`
+      : `<a href="${choiceLink(c,linkRoute,target)}" class="decision">${body}</a>`;
+  }).join('');
 }
 function decisions() {
+  const mp = state.route === 'mp';
   return `<div class="heading"><div><h1>Decision index<span>.</span></h1>
     <p>Open any choice to see the algorithm, hardware and evidence together.</p></div></div>
     <div class="tools"><input type="search" id="search" placeholder="Search 27 decisions" aria-label="Search decisions">
       <select id="filter-route" aria-label="Filter by route"><option value="">All routes</option>
-      ${Object.entries(routes).map(([k,n])=>option(k,k.toUpperCase()+' · '+n)).join('')}</select>
+      ${Object.entries(routes).map(([k,n])=>option(k,k.toUpperCase()+' · '+n,mp?'mp':'')).join('')}</select>
       <select id="filter-scope" aria-label="Filter by evidence"><option value="">All evidence</option>${options(scopes)}</select>
+      <select id="filter-backend" aria-label="MyersPacked backend">${options({cpu:'MP · CPU',gpu:'MP · GPU'},targets[state.target].gpu?'gpu':'cpu')}</select>
     </div><div id="catalog"></div>`;
 }
 function filter() {
-  const term = $('#search').value.toLowerCase().trim(), r = $('#filter-route').value, scope = $('#filter-scope').value;
-  const matches = choices.filter(c=>(!r || c.routes.includes(r)) && (!scope || scope===c.scope) &&
-    [c.id,c.title,c.question,c.explanation,c.hardware,c.evidence,...c.parts].join(' ').toLowerCase().includes(term));
-  $('#catalog').innerHTML = Object.entries(stages).map(([k,title]) => {
+  const term = $('#search').value.toLowerCase().trim(), r = $('#filter-route').value, mp = r === 'mp';
+  const scope = $('#filter-scope').value, gpu = $('#filter-backend').value === 'gpu';
+  $('#filter-scope').hidden = mp;
+  $('#filter-backend').hidden = !mp;
+  const selected = targets[state.target];
+  const target = !mp || selected.gpu === gpu ? selected : gpu ? targets.ada : targets['ryzen-16'];
+  const matches = choices.filter(c => {
+    if (!mp && ((r && !c.routes.includes(r)) || (scope && scope!==c.scope))) return false;
+    const item = forRoute(c,r,gpu);
+    return [c.id,c.title,item.question,item.explanation,item.hardware,...item.parts,mp ? '' : c.evidence]
+      .join(' ').toLowerCase().includes(term);
+  });
+  const help = mp ? `<p class="muted">Grey decisions have no direct mapping on this backend. Active decisions describe the source, not isolated timing probes.</p>` : '';
+  const groups = Object.entries(stages).map(([k,title]) => {
     const items = matches.filter(c=>c.id[0]===k);
-    return items.length ? `<h2>${title}</h2><div class="directory">${decisionRows(items)}</div>` : '';
-  }).join('') || '<p role="status">No decisions match. Try another word or filter.</p>';
-  if (r) $('#catalog').querySelectorAll('a').forEach((a,i)=>a.href=choiceLink(matches[i],r));
+    return items.length ? `<h2>${title}</h2><div class="directory">${decisionRows(items,r,target)}</div>` : '';
+  }).join('');
+  $('#catalog').innerHTML = help + (groups || '<p role="status">No decisions match. Try another word or filter.</p>');
 }
 function component(id) {
   const modal = $('#components'), t = targets[state.target];
-  const matching = choices.filter(c => c.parts.includes(id) && supports(c,t.gpu) && c.routes.some(r=>supportsRoute(r,t.gpu)));
-  const here = matching.filter(c=>c.routes.includes(state.route)), other = matching.filter(c=>!c.routes.includes(state.route));
+  const here = choices.filter(c=>applicable(c,state.route,t.gpu) && forRoute(c,state.route,t.gpu).parts.includes(id));
+  const mp = state.route === 'mp';
+  const other = choices.filter(c=>c.parts.includes(id) && !applicable(c,state.route,t.gpu) &&
+    (mp || c.routes.some(r=>applicable(c,r,t.gpu))));
   modal.innerHTML = `<div class="line"><h2 id="component-title">${partName(id,t.gpu)}</h2>
       <button id="close" aria-label="Close">${icon('close')}</button></div>
     <p>Select a decision to highlight its stage and the parts it uses.</p>
-    ${here.length ? '<h3>On route '+state.route.toUpperCase()+'</h3>'+decisionRows(here) : ''}
-    ${other.length ? '<h3>On other routes</h3>'+decisionRows(other) : ''}`;
+    ${here.length ? '<h3>On route '+state.route.toUpperCase()+'</h3>'+decisionRows(here,state.route) : ''}
+    ${other.length ? (mp ? '<h3>Not mapped on this backend</h3>'+decisionRows(other,'mp')
+      : '<h3>On other routes</h3>'+decisionRows(other)) : ''}`;
   if (timer) stop();
   modal.showModal();
   modal.scrollTop = 0;
@@ -272,7 +338,7 @@ function benchmarks() {
   const relative = state.relative;
   const cols = [...Object.keys(routes),'final'];
   const times = Object.values(targets).map(t => {
-    const run = data.runs[t.id][state.input];
+    const run = data.runs[state.mode][t.id][state.input];
     const best = Math.min(...cols.map(r=>run[r] || Infinity));
     const cells = cols.map(r=>{
       if (!run[r]) return '<td>—</td>';
@@ -285,14 +351,14 @@ function benchmarks() {
   return `<div class="heading"><div><h1>Benchmarks<span>.</span></h1>
     <p>One call, all 2,556 pairs. Select a route time to open it in the explorer.</p></div>
     <div class="filters"><label class="picker">Display<select id="unit">${options({'':'Time (µs)','1':'Time / best'},relative)}</select></label>${inputs()}</div></div>
-    <div class="table-wrap"><table><thead><tr><th>Hardware</th><th>Workers</th>${cols.map(r=>'<th>'+(routes[r]?tag(r):'final')+'</th>').join('')}</tr></thead>
+    ${warmup()}<div class="table-wrap"><table><thead><tr><th>Hardware</th><th>Workers</th>${cols.map(r=>'<th>'+(routes[r]?tag(r):'final')+'</th>').join('')}</tr></thead>
     <tbody>${times}</tbody></table></div>
     <div class="under">Highlighted: lowest median in the row, including the standalone program (final). Dashes mean no GPU implementation.
-      <a href="${source(data.source)}">Matched TSV</a></div>
-    <div class="prose"><h2>Look for a reversal</h2>
-      <p>On ten X925 cores, switch between words and random letters. The lengths stay fixed, but which of A1 and B finishes first changes. On a single x86 worker, treat sub-percent gaps as practical ties.</p>
+      <a href="${source(data.sources[state.mode])}">Matched TSV</a></div>
+    <div class="prose"><h2>What did the warm-up change?</h2>
+      <p>Switch between the two warm-ups. The timed input is identical. The changed-list warm-up invalidates MyersPacked’s plan. Same-list results include reuse of GPU shortcut answers and are not GPU race entries.</p>
       <h2>How much code is shared?</h2>
-      <p>These are nonblank, noncomment lines across CPU and GPU builds, not the minimum code a route requires. None of the four has a separate single-thread solver.</p>
+      <p>The original four routes have no separate single-thread solvers. These are nonblank, noncomment lines, not minimum costs. MP uses the runtime dispatcher and has not been partitioned on the same basis.</p>
       <div class="table-wrap"><table><thead><tr><th>Route</th><th>Shared</th><th>CPU</th><th>OpenMP only</th><th>GPU</th><th>Total</th></tr></thead>
       <tbody>${[['A1','—',617,0,'—',617],['B','—',546,0,'—',546],['A2',247,159,3,57,466],['C',115,120,0,120,355],['final',94,370,0,156,620]].map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>
       <p>A2 shares 53% of its code, up from 15% for <code>final</code>. Its three OpenMP-only lines set a scheduling policy, even for one worker. <a href="${source('docs/algorithm-map.md#how-much-code-is-shared')}">Counting rules</a></p></div>`;
@@ -311,7 +377,7 @@ function render() {
     else a.removeAttribute('aria-current');
   });
   const pages = {explorer:()=>explorer(t), decisions, benchmarks,
-    related:()=>related(id=>choiceLink(choiceById[id])), method:()=>method(source)};
+    related:()=>related(id=>choiceLink(choiceById[id],'mp')), method:()=>method(source)};
   main.innerHTML = pages[state.page]();
   if (state.page === 'explorer') draw();
   if (state.page === 'decisions') filter();
@@ -351,7 +417,8 @@ function onClick(e) {
   }
   const b = e.target.closest('button,[data-part]');
   if (!b) return;
-  const {route,stage,part} = b.dataset;
+  const {route,stage,part,mode} = b.dataset;
+  if (mode) go({mode,probe:state.probe,layout:state.layout,step:state.page==='explorer'?String(tick):''});
   if (route) {
     const t = targets[state.target];
     const choice = state.choice[0] === 'L' ? findChoice('L',route,t) : findChoice(state.choice,route,t);

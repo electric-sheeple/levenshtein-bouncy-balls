@@ -35,22 +35,29 @@ function shortcut(run) {
   };
 }
 
-function orientation(gpu) {
-  const limit = gpu ? 1024 : 512;
+function orientation(gpu, packed) {
+  const limit = packed ? Infinity : gpu ? 1024 : 512;
+  const partners = [21, 52, 62, 71, 146, 234];
   return {
     title: 'Same pair, two orientations',
-    caption: `A2 uses the left layout here. A ${limit}-row ${gpu ? 'GPU' : 'CPU'} panel ${gpu ? 'holds all 750 rows.' : 'leaves 238 rows for another pass.'}`,
-    max: 10, initial: 6,
+    caption: packed ? 'Step through partners of a 750-byte word. The CPU picks the shorter pattern through 64 bytes; the fast GPU path keeps 750.'
+      : `A2 uses the left layout here. A ${limit}-row ${gpu ? 'GPU' : 'CPU'} panel ${gpu ? 'holds all 750 rows.' : 'leaves 238 rows for another pass.'}`,
+    max: packed ? partners.length - 1 : 10, initial: packed ? 1 : 6,
     draw(t) {
-      return [750, 234].map((rows, i) => {
-        const cols = i ? 750 : 234, w = cols / 5, h = rows / 5;
+      const short = packed ? partners[t] : 234;
+      return [750, short].map((rows, i) => {
+        const cols = i ? 750 : short, w = cols / 5, h = rows / 5;
         const x = i ? 371 : 47, y = 110 - h / 2;
-        return box(x, y, w, h) + box(x, y, w * t / 10, h, tint, accent)
+        const selected = rows === (gpu || short > 64 ? 750 : short);
+        const extent = packed ? (selected ? w : 0) : w * t / 10;
+        const note = packed ? (selected ? (gpu ? 'GPU choice' : 'CPU choice') : 'Alternative')
+          : rows > limit ? 'Two passes' : 'One pass';
+        return box(x, y, w, h) + box(x, y, extent, h, tint, accent)
           + (rows > limit ? `<path d="M${x} ${y + limit / 5}h${w}" stroke="${ink}" stroke-width="2" stroke-dasharray="4 2"/>` : '')
-          + ball(x + w * t / 10, y + h / 2)
+          + (packed && !selected ? '' : ball(x + extent, y + h / 2))
           + label(x + w + 20, 91, `${rows} rows`, ink, 18)
           + label(x + w + 20, 118, `${cols} columns`, muted)
-          + label(x + w + 20, 150, rows > limit ? 'Two passes' : 'One pass', accent, 18);
+          + label(x + w + 20, 150, note, packed && !selected ? muted : accent, 18);
       }).join('');
     },
   };
@@ -60,7 +67,7 @@ function orientation(gpu) {
 function circle() {
   const point = i => [154 + 90 * Math.sin(i * 2 * Math.PI / 9), 114 - 90 * Math.cos(i * 2 * Math.PI / 9)];
   return {
-    title: 'Nine texts share 36 pairs',
+    title: 'Nine equal-length texts share 36 pairs',
     caption: 'Start at the solid circle and take the next four words clockwise. Every pair belongs to just one text.',
     max: 8, initial: 6,
     draw(t) {
@@ -175,19 +182,63 @@ function shortLane() {
   };
 }
 
-function diagonalMasks() {
-  const blocks = ['BAND', 'ANDA', 'DANA', 'NADA'], text = 'BANDANAS';
+// Example batches, not the complete list. Each row represents one CPU job or one GPU lane group.
+function packedJobs(gpu) {
+  const groups = gpu ? range(4).map(g => range(8).map(i => 8 * g + i))
+    : [[13, 19, 33, 52], Array(8).fill(750), [750, 258, 234, 146]];
+  return {
+    title: gpu ? 'Four pairs in one warp' : 'One text, three CPU batches',
+    caption: gpu ? 'Four 52 × 750 pairs share a warp. Each pair gets eight lanes, each handling three consecutive 32-row blocks.'
+      : 'Example: one 71-byte text, eight 64-bit lanes. Workers claim whole batches. Each tall pack uses its tallest pattern’s height.',
+    max: groups.length - 1, initial: 1,
+    draw(t) {
+      return label(16, 25, gpu ? 'Group' : 'Batch', muted)
+        + label(106, 25, gpu ? 'Warp lane numbers' : 'Pattern lengths in bytes', muted)
+        + label(656, 25, gpu ? 'Pair slot' : 'Height', muted, 17, 'end')
+        + groups.map((group, i) => {
+          const y = 60 + i * (gpu ? 44 : 60), color = t === i ? accent : muted;
+          const height = Math.ceil(Math.max(...group) / 64);
+          return label(16, y + 6, gpu ? i : i ? 'Tall' : 'Flat', color)
+            + range(8).map(k => box(106 + 55 * k, y - 17, 49, 34, t === i && k < group.length ? tint : 'white', edge)
+              + label(130 + 55 * k, y + 6, group[k] ?? '–', color, 17, 'middle')).join('')
+            + label(656, y + 6, gpu ? i : height + (height === 1 ? ' block' : ' blocks'), color, 17, 'end');
+        }).join('');
+    },
+  };
+}
+
+function widthBuckets() {
+  return {
+    title: 'One pattern per lane',
+    caption: 'Start with the narrowest buckets. In this 512-bit example, the last step combines all four patterns into one 64-bit-lane pack.',
+    max: 4, initial: 2,
+    draw(t) {
+      return label(16, 30, 'Pattern', muted) + label(125, 30, 'Lane', muted)
+        + label(220, 30, t === 4 ? 'Promoted layout · four of eight lanes used' : 'Initial widths · one bit per row', muted)
+        + [3, 13, 26, 52].map((n, k) => {
+          const y = 65 + k * 44, bits = t === 4 ? 64 : 8 << k, color = t === 4 || t === k ? accent : muted;
+          return label(16, y + 6, n + ' bytes', color) + label(125, y + 6, bits + ' bits', color)
+            + range(bits).map(i => box(220 + i * 7, y - 13, 5, 26, i < n ? color : 'white', i < n ? color : edge, 1)).join('');
+        }).join('');
+    },
+  };
+}
+
+function diagonalMasks(packed) {
+  const blocks = ['BAND', 'ANDA', 'DANA', 'NADA'], text = packed ? 'BANDANAB' : 'BANDANAS';
   const mask = (block, c) => c ? [...block].map(b => Number(b === c)).join('') : '·';
   return {
-    title: 'Same match bits, two ways',
-    caption: 'Four-bit example. Each column on the right is one vector read. Lane k waits k ticks for the same bits as a direct lookup.',
+    title: packed ? 'Stagger the text reads' : 'Same match bits, two ways',
+    caption: packed ? 'Four-bit example. Lane k reads byte t − k. Its byte class selects the matching mask for that block, without a delay line.'
+      : 'Four-bit example. Each column on the right is one vector read. Lane k waits k ticks for the same bits as a direct lookup.',
     max: text.length - 1, initial: 4,
     draw(t) {
-      const x = k => 609 - 95 * k;
+      const x = k => packed ? 324 + 95 * k : 609 - 95 * k;
+      const key = k => packed ? text[k] : text[t - k];
       return label(16, 28, 'Block', muted) + label(170, 28, 'Lookup', muted, 17, 'middle')
-        + label(468, 28, 'Delayed vector masks', muted, 17, 'middle')
+        + label(468, 28, packed ? 'Mask table by byte class' : 'Delayed vector masks', muted, 17, 'middle')
         + '<g font-family="var(--mono)">'
-        + range(4).map(k => label(x(k), 57, `t${k ? '−' + k : ''} · ${text[t - k] || '–'}`, ink, 16, 'middle')).join('')
+        + range(4).map(k => label(x(k), 57, `${packed ? k : k ? 't−' + k : 't'} · ${key(k) || '–'}`, ink, 16, 'middle')).join('')
         + blocks.map((block, lane) => {
           const y = 82 + 38 * lane, byte = text[t - lane];
           return label(16, y + 6, `${lane} ${block}`, ink, 17)
@@ -195,17 +246,17 @@ function diagonalMasks() {
             + label(170, y + 6, byte ? `${byte} ${mask(block, byte)}` : '·', accent, 17, 'middle', 650)
             + label(251, y + 6, byte ? '=' : '', muted, 18, 'middle')
             + range(4).map(k => {
-              const selected = k === lane && byte;
+              const selected = byte && (packed ? key(k) === byte : k === lane);
               return box(x(k) - 42, y - 15, 84, 31, selected ? tint : 'white', selected ? accent : edge)
-                + label(x(k), y + 6, mask(block, text[t - k]), selected ? accent : muted, 17, 'middle', selected ? 700 : 450);
+                + label(x(k), y + 6, mask(block, key(k)), selected ? accent : muted, 17, 'middle', selected ? 700 : 450);
             }).join('');
         }).join('') + '</g>';
     },
   };
 }
 
-function matrix(id, numeric) {
-  const [pattern, text] = numeric ? ['sling', 'string'] : ['string', 'sling'];
+function matrix(id, numeric, shortPattern) {
+  const [pattern, text] = numeric || shortPattern ? ['sling', 'string'] : ['string', 'sling'];
   const rows = range(pattern.length + 1), cols = range(text.length + 1);
   // Compute ordinary edit distance first, then display either representation exactly.
   const d = rows.map(i => [i]);
@@ -243,15 +294,17 @@ function matrix(id, numeric) {
 }
 
 export function example(choiceId, route, gpu) {
-  if (choiceId === 'L1') return shortLane();
-  if (choiceId === 'U5') return diagonalMasks();
+  const packed = route === 'mp';
+  if (choiceId === 'L1') return packed ? widthBuckets() : shortLane();
+  if (choiceId === 'U5') return diagonalMasks(packed);
   switch (choiceId[0]) {
-    case 'P': return choiceId === 'P3' ? orientation(gpu) : shortcut(choiceId === 'P1');
+    case 'P': return choiceId === 'P3' ? orientation(gpu, packed) : shortcut(choiceId === 'P1');
     case 'J':
+      if (packed) return !gpu && choiceId === 'J1' ? circle() : packedJobs(gpu);
       if (choiceId === 'J2') return packing(true);
       if (choiceId === 'J3' && route === 'b') return packing(false);
       return route === 'a1' || route === 'b' ? circle() : triangle(false, gpu, route);
-    case 'U': return matrix(choiceId, route === 'c');
-    case 'R': return choiceId === 'R1' ? matrix(choiceId, route === 'c') : triangle(true, gpu, route);
+    case 'U': return matrix(choiceId, route === 'c', packed && !gpu);
+    case 'R': return choiceId === 'R1' ? matrix(choiceId, route === 'c', packed && !gpu) : triangle(true, gpu, route);
   }
 }
