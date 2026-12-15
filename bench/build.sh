@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the driver of one race into build/<race>/compare. Each build starts from an empty directory.
 #
-# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_SOURCE=multicore.cpp]
+# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_ALGORITHMS=Myers]
 #
 # Requirements of all races:
 #   - Clang 22 as clang-22 and clang++-22, with libstdc++ 15.

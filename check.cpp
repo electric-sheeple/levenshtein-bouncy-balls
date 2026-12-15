@@ -193,11 +193,18 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> args;
 #ifdef LEV_RUNTIME_BACKEND
     bool list = false;
+    bool listAlgorithms = false;
+    std::string algorithm;
     std::string selected;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg{argv[i]};
         if (arg == "--list") {
             list = true;
+        } else if (arg == "--list-algorithms") {
+            listAlgorithms = true;
+        } else if (arg == "--algorithm") {
+            if (++i >= argc) throw std::invalid_argument("--algorithm requires a value.");
+            algorithm = argv[i];
         } else if (arg == "--backend") {
             if (++i >= argc) throw std::invalid_argument("--backend requires a value.");
             selected = argv[i];
@@ -212,6 +219,14 @@ int main(int argc, char** argv) {
     if (!lev::loadError().empty()) {
         std::cerr << lev::loadError() << '\n';
         return 1;
+    }
+    if (!algorithm.empty() && !lev::selectAlgorithm(algorithm)) {
+        std::cerr << "Unknown algorithm: " << algorithm << '\n';
+        return 1;
+    }
+    if (listAlgorithms) {
+        for (auto const& name : lev::algorithmNames()) std::cout << name << '\n';
+        return 0;
     }
     if (list) {
         for (auto const& name : lev::backendNames()) std::cout << name << '\n';
