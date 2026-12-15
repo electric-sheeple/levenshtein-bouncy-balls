@@ -7,7 +7,7 @@ The input `letters` keeps each length and replaces each byte with a random lower
 A dash marks an entry that the build of the machine leaves out.
 Bold marks the smallest time in a column. The control does not count.
 
-- CPU race and GPU race: times in µs. [method.md](method.md) gives the conditions.
+- CPU and GPU races: times in µs. See [method.md](method.md) and [multicore.md](multicore.md).
   Each time is the median of three run medians. A run has 51 timed passes of each entry.
   The entry `alpaka control` times the alpaka function a second time.
 - Two-row race: times in ms. [two_rows.md](two_rows.md) gives the conditions.
@@ -20,6 +20,7 @@ Bold marks the smallest time in a column. The control does not count.
 | `results/cpu-ryzen-9950x3d.tsv` | AMD Ryzen 9 9950X3D, one core | Clang 22.1.2, rustc 1.97.1 |
 | `results/cpu-i9-10980xe.tsv` | Intel Core i9-10980XE, one core | Clang 22.1.8, rustc 1.97.1 |
 | `results/cpu-cortex-x925.tsv` | NVIDIA GB10, one Cortex-X925 core | Clang 22.1.8, rustc 1.97.1 |
+| `results/multicore/a2c70f1/ryzen-9950x3d/16.tsv` | AMD Ryzen 9 9950X3D, 16 physical cores | Clang 22.1.2 |
 | `results/gpu-gb10.tsv` | NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10 | Clang 22.1.8, NVCC 13.0.48 with GCC 15.2.0, sm_121 |
 | `results/gpu-titan-rtx.tsv` | NVIDIA TITAN RTX, host thread on one core of an Intel Core i9-10980XE | Clang 22.1.8, NVCC 13.0.88 with GCC 15.2.0, sm_75 |
 | `results/gpu-rtx-2000e-ada.tsv` | NVIDIA RTX 2000E Ada Generation, host thread on one core of an AMD Ryzen 9 9950X3D | Clang 22.1.2, NVCC 13.5.79 with GCC 15.2.0, sm_89 |
@@ -37,6 +38,8 @@ Bold marks the smallest time in a column. The control does not count.
 | CPU race | Core i9-10980XE | `letters` | alpaka | 266.8 µs | 266.8 µs |
 | CPU race | Cortex-X925 | `words` | alpaka | 259.6 µs | 259.6 µs |
 | CPU race | Cortex-X925 | `letters` | alpaka | 317.9 µs | 317.9 µs |
+| Multicore CPU race | Ryzen 9 9950X3D | `words` | alpaka | 11.7 µs | 11.7 µs |
+| Multicore CPU race | Ryzen 9 9950X3D | `letters` | alpaka | 15.8 µs | 15.8 µs |
 | GPU race | GB10 | `words` | alpaka | 44.4 µs | 44.4 µs |
 | GPU race | GB10 | `letters` | alpaka | 44.4 µs | 44.4 µs |
 | GPU race | TITAN RTX | `words` | alpaka | 65.6 µs | 65.6 µs |
@@ -78,6 +81,26 @@ Bold marks the smallest time in a column. The control does not count.
 | [StringZilla](https://github.com/ashvardanian/StringZilla/tree/71e4ca7a5c6bd88504654bb17799cd408674cccb/include/stringzilla/levenshtein) | 551.8 | 825.3 | 1,296.8 |
 | [RapidFuzz](https://github.com/rapidfuzz/rapidfuzz-cpp/tree/a8127f1acfd8815b0c8f618bfbd35bacbb1ed9ae) | 1,979.6 | 2,939.4 | 2,429.6 |
 | [Edlib](https://github.com/Martinsos/edlib/tree/ec2310eda1841ab48c14cd3d866778a4f5eb1491) | 6,033.3 | 13,419.2 | 7,524.7 |
+
+## Multicore CPU race, 16 threads, times in µs
+
+### `words`
+
+| Entry | Ryzen 9 9950X3D |
+| --- | ---: |
+| [alpaka](../multicore.cpp) | **11.7** |
+| [alpaka control](../multicore.cpp) | 11.6 |
+| [eliancode](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_cpu.cpp) | 21.6 |
+| [alpaka patterns](../forms/patterns_across_lanes.cpp) | 47.1 |
+
+### `letters`
+
+| Entry | Ryzen 9 9950X3D |
+| --- | ---: |
+| [alpaka](../multicore.cpp) | **15.8** |
+| [alpaka control](../multicore.cpp) | 15.5 |
+| [eliancode](https://github.com/eliancode/levenshtein/blob/2150da1d037c110f7dff9b27005dbee7df9013a8/src/lev_cpu.cpp) | 21.9 |
+| [alpaka patterns](../forms/patterns_across_lanes.cpp) | 40.4 |
 
 ## GPU race, 1 GPU, times in µs
 
@@ -174,6 +197,15 @@ Each cell is the time of one run, in the unit of its race.
 | StringZilla | 1,297.8 | 1,297.4 | 1,297.3 | 1,297.5 | 1,296.8 | 1,296.8 |
 | RapidFuzz | 2,429.6 | 2,430.0 | 2,430.7 | 2,429.6 | 2,429.1 | 2,430.2 |
 | Edlib | 7,481.7 | 7,479.7 | 7,483.0 | 7,526.4 | 7,524.7 | 7,523.8 |
+
+### `results/multicore/a2c70f1/ryzen-9950x3d/16.tsv`
+
+| Entry | `words` 1 | `words` 2 | `words` 3 | `letters` 1 | `letters` 2 | `letters` 3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| alpaka | 10.6 | 11.7 | 12.7 | 15.8 | 16.0 | 15.7 |
+| alpaka control | 11.6 | 11.6 | 12.3 | 15.5 | 15.7 | 15.5 |
+| eliancode | 21.6 | 27.5 | 21.0 | 21.9 | 22.1 | 21.8 |
+| alpaka patterns | 46.1 | 47.1 | 47.2 | 40.4 | 40.6 | 39.5 |
 
 ### `results/gpu-gb10.tsv`
 
