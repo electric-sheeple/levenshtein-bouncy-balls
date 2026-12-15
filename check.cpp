@@ -82,6 +82,21 @@ void check_boundaries() {
     check({"", "", "a", "a", "aaa", "b", "bb"});
     check({"", "kitten", "", "sitting", "kitten", "ab", "ba", "aa", "a", "aaaaa", "\xff\x80", "\xff\xff"});
 
+    // Both sides of the uniform row limit. Count high bytes in a full SIMD
+    // block and in the suffix, with runs on both sides of the text in the input.
+    Words runs(63, "\xff\xff");
+    runs.front() = std::string(66, '\xff'); // Do not cap the 65 matches at a shorter run length.
+    runs.insert(runs.begin() + 1, std::string(64, '\xff') + "a\xff");
+    runs.emplace_back("");
+    check(runs);
+    runs.emplace_back("aaa");
+    check(runs);
+
+    // The last circular text still contains byte 255 after that byte disappears
+    // from the wrapped patterns. A shared 'b' prevents the disjoint shortcut.
+    for (char c : {'\xff', 'a'})
+        check({std::string(65, c) + "b", std::string(66, c) + "b", std::string(67, '\xff') + "b"});
+
     std::mt19937 random{147};
     Words words;
     for (int length : {1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 1025, 1031}) {
@@ -103,7 +118,22 @@ void check_boundaries() {
         check({run(96), run(60), run(2), run(31), run(31), run(29), run(20), run(11), run(3), run(64)});
         check({run(67), run(29), run(20), run(11)});
         check({run(65), run(60), run(2)});
+
+        // Sixteen patterns plus their guards fill one lane. Spill by one bit.
+        Words tight{run(65), run(129), run(4)};
+        tight.insert(tight.end(), 15, run(2));
+        check(tight);
+        tight.back() += c;
+        check(tight);
     }
+
+    // Not all 33-byte patterns fit in the first band. The 29-byte patterns
+    // can still fill gaps in it. Check pairs within and across the bands.
+    Words spill{"ab", "ba", std::string(80, 'a') + "b", std::string(80, 'b') + "a"};
+    for (int i = 0; i < 65; ++i)
+        spill.push_back(std::string(i % 33, 'a') + "c" + std::string(32 - i % 33, 'b'));
+    spill.insert(spill.end(), 3, std::string(28, 'a') + "c");
+    check(spill);
 
     // A pair of equal-length texts shares the short-pattern masks, not column state.
     check({"x" + std::string(384, 'a'), std::string(384, 'b') + "x", "ab", "ba", "xa", "bx"});
@@ -157,6 +187,19 @@ void check_boundaries() {
             auto& word = group.emplace_back(length, static_cast<char>(255));
             word.front() = static_cast<char>(200);
         }
+        check(group);
+
+        // Add short patterns to exercise flat scans alongside the rectangle.
+        // Share a byte so the range test cannot skip both scans.
+        const char shared = group.front().front();
+        group.insert(group.end(), {"", "aa", std::string("a") + shared, std::string(63, 'c') + shared});
+        check(group);
+
+        // Seven medium patterns fit beside a single leftover tall word after
+        // reversing the scan. Check live rows at both sides of block boundaries.
+        const auto sample = group.front();
+        for (int length : {128, 129, 193, 320})
+            group.push_back(sample.substr(sample.size() - length));
         check(group);
     }
 

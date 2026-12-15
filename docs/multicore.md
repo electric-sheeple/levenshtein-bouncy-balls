@@ -222,6 +222,37 @@ Probe a complete block near the diagonal leading to the final cell. Subtract the
 guaranteed improvement across the pack from the original upper bound *max(m,n)*. The wide
 two-text scan keeps the original bound and avoids the extra population counts.
 
+## Starting from the SIMD CPU form
+
+[Route A1](../experiments/route_a1.cpp) adapts the single-thread SIMD scan to a team.
+Workers build their own masks and pack short patterns into shared lanes. To compare with
+[the original](../forms/patterns_across_lanes.cpp) and [Route B](../multicore.cpp),
+replace the build command [below](#reproduce) with `LEV_COMPARE_ROUTES=1 bench/build.sh multicore`.
+The entries are `alpaka` (A1), `alpaka-control` (A1 again), `patterns` and `route-b`.
+Use `LEV_COMPARE_ROUTES=serial` with one worker for the serial executor.
+For the standalone check, use `-DLEV_SOURCE=experiments/route_a1.cpp`.
+
+[Run medians](../results/route-a1.tsv), µs per list with OpenMP. Each round is the
+median of three runs. The table takes the median over six rounds at the largest
+team size on each machine and four otherwise. The 20-worker GB10 uses X925s first.
+Clang 22.1.2 on Ryzen, 22.1.8 on i9 and GB10.
+
+| CPU | Workers | Original, words | A1, words | A1 control | B, words | A1, letters | B, letters |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ryzen | 1 | 98.87 | 77.00 | 76.03 | 77.58 | 87.21 | 89.45 |
+| Ryzen | 8 | 35.68 | 14.50 | 14.50 | 12.91 | 16.31 | 16.41 |
+| Ryzen | 16 | 47.67 | 12.86 | 12.80 | 11.42 | 16.05 | 14.53 |
+| i9 | 1 | 224.29 | 177.10 | 177.37 | 177.45 | 209.13 | 205.03 |
+| i9 | 8 | 94.07 | 44.09 | 44.79 | 39.79 | 49.17 | 48.41 |
+| i9 | 16 | 86.98 | 29.91 | 28.95 | 24.85 | 42.73 | 31.01 |
+| GB10 | 1 | 259.70 | 239.12 | 239.10 | 257.47 | 294.90 | 319.10 |
+| GB10 | 10 | 66.88 | 37.19 | 37.22 | 35.80 | 41.98 | 43.64 |
+| GB10 | 20 | 94.96 | 31.14 | 31.28 | 34.94 | 37.60 | 42.18 |
+
+On words, B wins on the x86 teams and ten X925s. A1 wins on the 20-core GB10 team.
+In a separate i9 check, varying only the space reserved for benchmark entries
+moved A1 between 26 and 30 µs at 16 workers without changing the winner.
+
 ## Reproduce
 
 Use the [pinned sources and toolchain](reproduce.md). This comparison needs OpenMP,
