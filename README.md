@@ -48,6 +48,7 @@
 <!-- The lines of bench/tables.py end here. -->
 
 [Build and compare the experiments](experiments/README.md).
+[Compare the four routes: algorithm map, tuning choices and measured effects](docs/algorithm-map.md).
 
 Multicore CPU experiment: [`multicore.cpp`](experiments/multicore.cpp) took **11.7 µs** per list on
 16 Ryzen 9 9950X3D cores, **25.9 µs** on 16 Core i9-10980XE cores and **35.0 µs** on the
