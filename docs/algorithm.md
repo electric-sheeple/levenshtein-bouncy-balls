@@ -1,7 +1,7 @@
 # Algorithm
 
 [`levenshtein.cpp`](../levenshtein.cpp) is one program for a GPU and for a CPU.
-The backend of the build decides how the program places the algorithm on the hardware.
+The backend selected at runtime decides how the program places the algorithm on the hardware.
 
 ## The block update
 
@@ -29,7 +29,7 @@ A CPU puts the patterns across its lanes. Every other device puts the blocks acr
 | --- | --- | --- |
 | Across the lanes | The blocks of one pattern | The patterns of one text |
 | In a loop | The text bytes | The blocks of a pattern and the text bytes |
-| Across the threads | One pair for each warp | One text for each thread block of the executor |
+| Across the threads | One pair for each warp | One text for each grid thread of the executor |
 | Block | 32 bits | 64 bits |
 
 ## The GPU placement
@@ -42,7 +42,7 @@ A CPU puts the patterns across its lanes. Every other device puts the blocks acr
 - A panel holds 32 pattern bytes for each lane: 1,024 bytes on a warp of 32 lanes.
 - The next panel takes the horizontal differences of the last lane: two bits for each text byte, in a boundary buffer.
 - Two boundary buffers alternate. A barrier of the thread block separates consecutive panels.
-- If the list has two or more words above one panel, each thread block holds one warp. Else a thread block holds up to `LEV_WARPS_PER_BLOCK` warps.
+- If the list has two or more words above one panel, each thread block holds one warp. Else `makeFrameSpec` chooses up to `LEV_WARPS_PER_BLOCK` warps per block from the device properties.
 - The longer word is the pattern if one panel holds it. The shorter text then gives fewer ticks.
 - A shuffle reduction gives the sum of the warp to lane zero. Lane zero writes the distance in the input order.
 - The program sorts the words by decreasing length. The first pair ranks hold the longest words.
@@ -67,7 +67,7 @@ The program has one host-to-device transfer and one kernel launch:
 
 - The patterns of a text go across the lanes of an `alpaka::Simd` pack. The blocks of a pattern stay in a loop.
 - One scan of a text compares it with all patterns of a pack.
-- The texts go across the thread blocks of the executor, the longest texts first. Each thread takes the next free text.
+- The texts go across the grid threads of the executor, the longest texts first. Each thread takes the next free text.
 - In the CPU race, the serial executor of alpaka runs all texts on one thread.
 
 The program prepares the list in one pass over its bytes:
@@ -111,7 +111,7 @@ Substitutions and the necessary length change give the upper bound max(m,n).
 ## Sources of the design
 
 The two placements follow two other entries of the races.
-This program adds one statement of the block update for both placements, and the selection of the placement by the backend of the build.
+This program adds one statement of the block update for both placements, and runtime selection of the placement from the enabled backends.
 
 The CPU placement takes these parts from the [gist of can1357](https://gist.github.com/can1357/e3ed79b1e56221e1588f693117c8c3c9/e0ee2081299ee3ba486e0239f078d4aa9ae0a866):
 
@@ -151,17 +151,17 @@ A line of code is a line that is not blank and not a comment.
 
 | Program | Devices | Lines of code |
 | --- | --- | ---: |
-| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 620 |
-| The shared part of it | | 94 |
-| The GPU placement of it | | 156 |
-| The CPU placement of it | | 370 |
+| [`levenshtein.cpp`](../levenshtein.cpp) | CPU and GPU | 627 |
+| The shared part of it | | 91 |
+| The GPU placement of it | | 158 |
+| The CPU placement of it | | 378 |
 | can1357, `levenshtein_vec.cpp` | CPU | 329 |
 | SandSnip3r, `levenshtein_cuda.cu` | GPU | 773 |
 | bitemyapp, `src/` | CPU | 2,117 |
 | eliancode, `lev_cpu.cpp`, `lev_cpu.h` and `gen_cpu_kernels.py` | CPU | 549 |
 
-The shared part holds the block update with its two types, the order of the result, the selection of the backend and the C function.
-A GPU build compiles the shared part and the GPU placement. A CPU build compiles the shared part and the CPU placement.
+The shared part holds the block update with its two types, the order of the result, the backend registry and the C function.
+`levenshtein.cpp` builds one shared library per CMake-enabled Alpaka API. The host API library uses the CPU placement; the other API libraries use the GPU placement. The dispatcher selects one backend tuple at runtime.
 `levenshtein.cpp` uses alpaka for its packs, its kernels and its backends.
 The other four programs state their vector code or their CUDA code themselves.
 [`bench/fetch.sh`](../bench/fetch.sh) names the revision of each program.

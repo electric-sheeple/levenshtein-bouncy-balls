@@ -1,3 +1,5 @@
+// CPU changes from myers-fast.cpp: the SIMD pack width and pruning-check
+// interval are derived from the Alpaka host architecture properties.
 /**
  * Exact byte Levenshtein distances for all pairs of a list of words, on a GPU or on a CPU.
  *
@@ -18,6 +20,8 @@
  * The alpaka options select the backend. For a GPU: -Dalpaka_DEP_CUDA=ON -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF.
  * The races, their harness and the results: https://github.com/electric-sheeple/levenshtein-bouncy-balls
  */
+#include "backendRegistry.hpp"
+
 #include <alpaka/alpaka.hpp>
 #include <alpaka/intrinsic.hpp>
 #include <alpaka/onAcc/warp.hpp>
@@ -27,30 +31,26 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace {
 
 using namespace alpaka;
+using namespace lev::alpaka;
 using onAcc::concepts::Acc;
 using Text = std::string_view;
 using Byte = unsigned char;
 using Index = std::uint32_t;
 using Size = std::size_t;
-
-/// The first backend that the build enables: a device specification and an executor.
-constexpr auto backend = std::get<0>(onHost::allBackends(onHost::enabledDeviceSpecs, exec::enabledExecutors));
-constexpr auto executor = getExecutor(backend);
-/// The placement of the two dimensions. A CPU puts the patterns across its lanes, every other device the blocks.
-constexpr bool blocks_across_lanes = !(getApi(backend) == api::host);
 
 constexpr Size pairs(Size count) { return count * (count - 1) / 2; }
 
@@ -128,7 +128,7 @@ struct Nothing {
  * exchange them. A lane that waits for its text does not commit: its block keeps its column.
  */
 template<class V, class Between = Nothing>
-ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> advance(Changes<V>& column, const V& matches, const Carry<V>& carry,
+ALPAKA_FN_INLINE constexpr Carry<V> advance(Changes<V>& column, const V& matches, const Carry<V>& carry,
                                                    Between&& between = {}, bool commit = true) {
     auto& [up, down] = column;
     // The match and the left cell give d = 0 for a row alone.
@@ -165,15 +165,34 @@ constexpr Index width = std::numeric_limits<Bits>::digits; ///< The pattern byte
 /// The lanes of a warp of the accelerator.
 template<Acc T_Acc>
 constexpr Index lanes_of = T_Acc::getWarpSize();
-/**
- * The most warps of a thread block. An executor with smaller thread blocks gets fewer.
- * One warp is the fastest on a TITAN RTX and on an RTX 2000E Ada: four warps take 3 % and 12 % more time there.
- * Four warps are the fastest on a GB10, by 1 %. Eight warps are slower on all three.
- */
 #ifndef LEV_WARPS_PER_BLOCK
 #define LEV_WARPS_PER_BLOCK 1
 #endif
-constexpr Index most_warps = LEV_WARPS_PER_BLOCK;
+constexpr Size max_warps_per_block = std::max(Size{1}, Size{LEV_WARPS_PER_BLOCK});
+
+/// Choose a frame specification from the device properties.
+/// On the host each text is one frame item. On the GPU one warp compares one pair; spread the
+/// warps over a few blocks per multiprocessor, capped by LEV_WARPS_PER_BLOCK, with one warp
+/// per block for tall words.
+inline auto makeFrameSpec(auto const& device, Size count, bool oneWarpPerBlock, auto executor) {
+    auto const props = device.getDeviceProperties();
+    Size const warpSize = std::max(Size{1}, Size(props.warpSize));
+    if (warpSize == 1) return onHost::FrameSpec{Vec{count}, Vec{Size{1}}, executor};
+    constexpr Size blocksPerMultiProcessor = 2;
+    Size const maskWords = warpSize <= 32 ? 128 : 32;
+    Size const panel = warpSize * width;
+    Size const sharedPerWarp = warpSize * maskWords * sizeof(Bits) + panel + 2 * warpSize;
+    Size const sharedWarps = props.sharedMemPerBlockBytes
+        ? std::max(Size{1}, Size(props.sharedMemPerBlockBytes) / std::max(Size{1}, sharedPerWarp))
+        : std::numeric_limits<Size>::max();
+    Size const workers = std::max(Size{1}, Size(props.multiProcessorCount));
+    Size const maxWarps = std::min(
+        {std::max(Size{1}, Size(props.maxThreadsPerBlock) / warpSize), sharedWarps, max_warps_per_block});
+    Size const warpsPerBlock = oneWarpPerBlock
+        ? Size{1}
+        : std::clamp(divCeil(count, workers * blocksPerMultiProcessor), Size{1}, maxWarps);
+    return onHost::FrameSpec{Vec{divCeil(count, warpsPerBlock)}, Vec{warpsPerBlock * warpSize}, executor};
+}
 
 /// A word in the packed list. The device reads its bytes at `offset`.
 struct Packed {
@@ -183,28 +202,39 @@ struct Packed {
 };
 
 /**
- * The match masks of one block. Two sets of 16 masks replace 256 masks: one set for each half of a byte.
- * A bit survives the intersection only if both halves of the byte match.
- * The masks of a thread are `workers` entries apart. Lane k then uses only bank k of the shared memory.
- * With adjacent masks, the 72 words of the benchmark take twice the time.
+ * The match masks of one block in multidimensional shared memory.
+ * The second index is a thread slot, so the masks of a thread are a column and lane k uses only bank k.
+ * The static extents turn the stride into a constant and avoid a runtime index multiplication.
+ * A single table of the used alphabet costs one load; with 64 lanes the two 16-mask tables cost two loads.
  */
-template<Index workers>
+template<std::uint32_t T_Alphabet, bool T_Direct, class T_Table>
 struct Matches {
-    Bits* column;
+    mutable T_Table table;
+    std::uint32_t slot;
 
-    ALPAKA_FN_ACC Bits& low(Byte c) const { return column[(c % 16) * workers]; }
-    ALPAKA_FN_ACC Bits& high(Byte c) const { return column[(16 + c / 16) * workers]; }
+    static constexpr Index words = T_Direct ? T_Alphabet : 32;
 
-    ALPAKA_FN_ACC void prepare(const Byte* pattern, Index length) const {
-        for (Index i = 0; i < 32; ++i) column[i * workers] = 0;
+    constexpr Bits& at(Index c) const { return table[Vec{static_cast<std::uint32_t>(c), slot}]; }
+
+    constexpr void prepare(const Byte* pattern, Index length) const {
+        for (Index i = 0; i < words; ++i) at(i) = 0;
         for (Index i = 0; i < width && i < length; ++i) {
             const Byte c = pattern[i];
-            low(c) |= Bits{1} << i;
-            high(c) |= Bits{1} << i;
+            if constexpr (T_Direct)
+                at(c) |= Bits{1} << i;
+            else {
+                at(c % 16) |= Bits{1} << i;
+                at(16 + c / 16) |= Bits{1} << i;
+            }
         }
     }
 
-    ALPAKA_FN_ACC Bits operator[](Byte c) const { return low(c) & high(c); }
+    constexpr Bits operator[](Byte c) const {
+        if constexpr (T_Direct)
+            return at(c);
+        else
+            return at(c % 16) & at(16 + c / 16);
+    }
 };
 
 /// The horizontal differences between two panels: one packed carry for each text byte.
@@ -218,23 +248,28 @@ struct Boundary {
  * Advance one panel of the pattern along the text. The panel starts at pattern byte `start`.
  * Lane zero returns the sum of the vertical differences in the last column of the panel.
  */
+template<std::uint32_t T_Alphabet>
 ALPAKA_FN_ACC ALPAKA_FN_INLINE int differences(Acc auto const& acc, Packed pattern, Packed text, Index start,
                                                const Byte* bytes, Boundary edges) {
-    constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>, panel = lanes * width, workers = most_warps * lanes;
+    constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>, panel = lanes * width;
     const Index lane = warp::getLaneIdx(acc);
     // The pattern bytes of this lane and of the lanes below it. A lane below the pattern has none.
     const Index first = alpaka::math::min(start + lane * width, pattern.length);
     const Index remaining = pattern.length - first;
-    auto masks = onAcc::declareSharedMdArray<Bits, uniqueId()>(acc, CVec<Index, workers * 32>{});
-    const Matches<workers> table{&masks[acc[layer::thread].idx().x()]};
+    constexpr bool direct = lanes <= 32 && !std::is_same_v<ALPAKA_TYPEOF(acc.getDeviceKind()), deviceKind::IntelGpu>;
+    constexpr auto dims = CVec<std::uint32_t, direct ? T_Alphabet : 32u,
+                               static_cast<std::uint32_t>(max_warps_per_block * lanes)>{};
+    auto masks = onAcc::declareSharedMdArray<Bits, uniqueId()>(acc, dims);
+    const Matches<T_Alphabet, direct, ALPAKA_TYPEOF(masks)> table{
+        masks, static_cast<std::uint32_t>(acc[layer::thread].idx().x())};
     table.prepare(bytes + pattern.offset + first, remaining);
     // A text of at most one panel goes to shared memory, between two runs of zero bytes: one byte for each lane.
     // A tick then reads no global memory: 65.0 µs instead of 72.0 µs on a TITAN RTX, 68.5 µs instead of 74.2 µs
     // on an RTX 2000E Ada. The barrier stands in the branch: after the branch, the TITAN RTX loses the gain.
-    auto staged = onAcc::declareSharedMdArray<Byte, uniqueId()>(acc, CVec<Index, most_warps * (panel + 2 * lanes)>{});
+    Byte* const staged = onAcc::getDynSharedMem<Byte>(acc);
     const Byte* source = bytes + text.offset;
     if (text.length <= panel) {
-        Byte* const local = &staged[warp::getWarpIdx(acc) * (panel + 2 * lanes)];
+        Byte* const local = staged + warp::getWarpIdx(acc) * (panel + 2 * lanes);
         for (Index i = lane; i < text.length + 2 * lanes; i += lanes)
             local[i] = i < lanes || i >= lanes + text.length ? Byte{0} : source[i - lanes];
         onAcc::syncBlockThreads(acc);
@@ -248,24 +283,51 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE int differences(Acc auto const& acc, Packed patte
     // The last lane with rows in this panel finishes `last` ticks after lane zero.
     const Index blocks = (pattern.length - start + width - 1) / width;
     const Index last = blocks >= lanes ? lanes - 1 : blocks - 1;
-    // Without this request, the 72 words of the benchmark take 36% longer.
-    #pragma unroll 64
-    for (Index t = 0; t < text.length + last; ++t) {
-        // Before and after its text, a lane reads a zero byte of the padding. It matches no pattern byte.
-        const Bits matches = table[source[static_cast<int>(t) - static_cast<int>(lane)]];
-        // Lane zero takes the carry of the panel above. The first panel has the first row of the matrix there.
-        const auto& edge = Carry<Bits>::unpacked(start && lane == 0 && t < text.length ? edges.input[t] : 0);
-        const Carry<Bits> carry = lane ? above.last() : edge;
-        // Every lane must continue the shuffles after it finishes its own text. It then commits no change.
-        advance(column, matches, carry,
-                [&](const Carry<Bits>& across) {
-                    above = {warp::shflUp(acc, whole, across.not_positive, 1u),
-                             warp::shflUp(acc, whole, across.negative, 1u)};
-                    // The last lane writes the boundary for the next panel.
-                    if (lane == lanes - 1 && t >= lane && start + panel < pattern.length)
-                        edges.output[t - lane] = across.last().packed();
-                },
-                t < text.length + lane);
+    if (start == 0 && pattern.length <= panel && text.length >= lanes) {
+        const Carry<Bits> zero{};
+        auto exchange = [&](const Carry<Bits>& across) {
+            above = {warp::shflUp(acc, whole, across.not_positive, 1u),
+                     warp::shflUp(acc, whole, across.negative, 1u)};
+        };
+        auto step = [&](const Bits& matches) {
+            const Carry<Bits> carry = lane ? above.last() : zero;
+            advance(column, matches, carry, exchange, true);
+        };
+        for (Index t = 0; t < lanes; ++t)
+            step(table[source[static_cast<int>(t) - static_cast<int>(lane)]]);
+        Bits matches = table[source[static_cast<int>(lanes) - static_cast<int>(lane)]];
+        #pragma unroll 4
+        for (Index t = lanes; t < text.length; ++t) {
+            const Bits next = table[source[static_cast<int>(t + 1) - static_cast<int>(lane)]];
+            step(matches);
+            matches = next;
+        }
+        for (Index s = 0; s < last; ++s) {
+            const Index t = text.length + s;
+            const Bits next = table[source[static_cast<int>(t) - static_cast<int>(lane)]];
+            const Carry<Bits> carry = lane ? above.last() : zero;
+            advance(column, next, carry, exchange, s < lane);
+        }
+    } else {
+        // Without this request, the 72 words of the benchmark take 36% longer.
+        #pragma unroll 64
+        for (Index t = 0; t < text.length + last; ++t) {
+            // Before and after its text, a lane reads a zero byte of the padding. It matches no pattern byte.
+            const Bits matches = table[source[static_cast<int>(t) - static_cast<int>(lane)]];
+            // Lane zero takes the carry of the panel above. The first panel has the first row of the matrix there.
+            const auto& edge = Carry<Bits>::unpacked(start && lane == 0 && t < text.length ? edges.input[t] : 0);
+            const Carry<Bits> carry = lane ? above.last() : edge;
+            // Every lane must continue the shuffles after it finishes its own text. It then commits no change.
+            advance(column, matches, carry,
+                    [&](const Carry<Bits>& across) {
+                        above = {warp::shflUp(acc, whole, across.not_positive, 1u),
+                                 warp::shflUp(acc, whole, across.negative, 1u)};
+                        // The last lane writes the boundary for the next panel.
+                        if (lane == lanes - 1 && t >= lane && start + panel < pattern.length)
+                            edges.output[t - lane] = across.last().packed();
+                    },
+                    t < text.length + lane);
+        }
     }
     // Count the rows that the pattern has. The reduction gives the sum of the warp to lane zero.
     int delta = remaining ? column.sum(alpaka::math::min(remaining, Index{width})) : 0;
@@ -275,6 +337,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE int differences(Acc auto const& acc, Packed patte
 }
 
 /// The distance of one pair. A pattern that fits in one panel needs no boundary storage.
+template<std::uint32_t T_Alphabet>
 ALPAKA_FN_ACC ALPAKA_FN_INLINE long distance(Acc auto const& acc, Packed longer, Packed shorter, const Byte* bytes,
                                             Byte* boundaries, Index longest, Index pair) {
     constexpr Index panel = lanes_of<ALPAKA_TYPEOF(acc)> * width;
@@ -285,13 +348,13 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE long distance(Acc auto const& acc, Packed longer,
     const Packed text = fits ? shorter : longer;
     // The last column starts with the text length in the first row of the matrix.
     long score = text.length;
-    if (pattern.length <= panel) return score + differences(acc, pattern, text, 0, bytes, {});
+    if (pattern.length <= panel) return score + differences<T_Alphabet>(acc, pattern, text, 0, bytes, {});
 
     // Both words are tall. The pairs of tall words have the first ranks, so the rank selects the two buffers.
     boundaries += 2 * Size{pair} * longest;
     Boundary edges{boundaries, boundaries + longest};
     for (Index start = 0; start < pattern.length; start += panel) {
-        score += differences(acc, pattern, text, start, bytes, edges);
+        score += differences<T_Alphabet>(acc, pattern, text, start, bytes, edges);
         onAcc::syncBlockThreads(acc);
         edges = {edges.output, edges.input};
     }
@@ -306,80 +369,137 @@ auto& persistent(Size size, auto&& allocate) {
     return buffer;
 }
 
+ALPAKA_FN_ACC ALPAKA_FN_INLINE std::uint64_t integerSqrt(std::uint64_t value) {
+    std::uint64_t result = 0;
+    std::uint64_t bit = std::uint64_t{1} << 62;
+    while (bit > value) bit >>= 2;
+    while (bit != 0) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else {
+            result >>= 1;
+        }
+        bit >>= 2;
+    }
+    return result;
+}
+
 /// The pair a < b of the given rank in the order (0,1), (0,2), (1,2), (0,3), … .
 ALPAKA_FN_ACC ALPAKA_FN_INLINE std::pair<Index, Index> unrank(Index rank) {
-    // b(b − 1)/2 ≤ rank < b(b + 1)/2. The square root leaves two candidates for b.
-    Index b = static_cast<Index>(alpaka::math::sqrt(2.0 * rank)) + 1;
+    // b(b − 1)/2 ≤ rank < b(b + 1)/2. The integer square root avoids device fp64.
+    Index b = static_cast<Index>(integerSqrt(std::uint64_t{2} * rank)) + 1;
     if (Size{b} * (b - 1) / 2 > rank) --b;
     return {rank - b * (b - 1) / 2, b};
 }
 
 /// Each warp compares one pair. The words are in order of decreasing length, so the first ranks hold the longest.
+template<std::uint32_t T_Alphabet>
 struct Compare {
+    std::uint32_t dynSharedMemBytes = 0;
+
     ALPAKA_FN_ACC void operator()(Acc auto const& acc, const Packed* words, Index count, const Byte* bytes,
-                                  long* output, Byte* boundaries, Index longest) const {
-        const Index pair = acc[layer::block].idx().x() * warp::getNumWarps(acc) + warp::getWarpIdx(acc);
-        if (pair >= pairs(count)) return;
-        const auto [a, b] = unrank(pair);
-        const Packed longer = words[a], shorter = words[b];
-        const long score = distance(acc, longer, shorter, bytes, boundaries, longest, pair);
-        if (warp::getLaneIdx(acc) == 0) {
-            // The output has the order of the input: (0,1), (0,2), …, (1,2), … .
-            const auto [i, j] = std::minmax(longer.original, shorter.original);
-            output[triangle(count, i, j)] = score;
+                                  long* output, Byte* boundaries, Index longest, Size kernelPairs) const {
+        const Size pairCount = pairs(count);
+        for (auto idx : onAcc::makeIdxMap(acc, onAcc::worker::linearWarpsInGrid, IdxRange{kernelPairs})) {
+            const Size pairIndex = static_cast<Size>(idx.x());
+            const bool valid = pairIndex < pairCount;
+            const Index pair = static_cast<Index>(valid ? pairIndex : 0);
+            const auto [a, b] = unrank(pair);
+            const Packed longer = words[a], shorter = words[b];
+            const long score = distance<T_Alphabet>(acc, longer, shorter, bytes, boundaries, longest, pair);
+            if (valid && warp::getLaneIdx(acc) == 0) {
+                const auto [i, j] = std::minmax(longer.original, shorter.original);
+                output[triangle(count, i, j)] = score;
+            }
         }
     }
 };
 
 /// Pack the words for the device, compare all their pairs in one kernel and copy the scores.
-/// The device gets every word: a preparation on the host costs more time than the pairs that it removes.
-void all_pairs(alpaka::concepts::Executor auto executor, char** input, Index count, long* output) {
+template<std::size_t BackendIndex>
+void run(alpaka::concepts::Executor auto executor, char** input, Index count, long* output) {
+    constexpr auto backend = std::get<BackendIndex>(backends);
     static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
     static auto queue = device.makeQueue();
     static const Index lanes = device.getDeviceProperties().warpSize;
-    static const Index block_warps = std::min(
-        most_warps, onHost::getMaxThreadsPerBlock(getApi(backend), getDeviceKind(backend), executor) / lanes);
-    // Each view measures its word once. A word above one panel is tall.
-    const std::vector<Text> list(input, input + count);
+    static std::vector<Text> list;
+    list.assign(input, input + count);
+    constexpr bool compressed = getDeviceKind(backend) == deviceKind::nvidiaGpu;
     const Size table = count * sizeof(Packed);
     Size bytes = table + lanes, tall = 0, longest = 0;
+    Byte minByte = 255, maxByte = 0;
     for (Text word : list) {
         bytes += lanes + word.size();
         tall += word.size() > lanes * width;
         longest = std::max(longest, word.size());
+        if constexpr (compressed) {
+            for (Byte c : word) {
+                minByte = std::min(minByte, c);
+                maxByte = std::max(maxByte, c);
+            }
+        } else {
+            for (Byte c : word) maxByte = std::max(maxByte, c);
+        }
     }
-    // The device gets one copy of the packed list and writes the scores to mapped host memory.
-    // Each further transfer is a launch, and a device reads its own memory faster than mapped host memory.
+    const Index byteRange
+        = compressed && maxByte >= minByte ? Index{maxByte} - Index{minByte} + 1 : 0;
     auto& packed = persistent(bytes, [](Size n) { return onHost::allocMapped<Byte>(device, n); });
     auto& copy = persistent(bytes, [](Size n) { return onHost::alloc<Byte>(device, n); });
     auto& scores = persistent(pairs(count), [](Size n) { return onHost::allocMapped<long>(device, n); });
-    // Two buffers for each pair of tall words.
     auto& boundaries = persistent(2 * pairs(tall) * longest, [](Size n) { return onHost::alloc<Byte>(device, n); });
 
-    // The layout is the descriptors of the words, then zeros, word, zeros, word, …, zeros: one zero byte for each lane.
     Packed* words = new (packed.data()) Packed[count];
     Byte* cursor = packed.data() + table;
     for (Index i = 0; i < count; ++i) {
         cursor = std::fill_n(cursor, lanes, Byte{0});
         words[i] = {i, static_cast<Index>(list[i].size()), static_cast<Index>(cursor - packed.data())};
-        cursor = std::ranges::copy(list[i], cursor).out;
+        if constexpr (compressed)
+            for (Byte c : list[i]) *cursor++ = static_cast<Byte>(c - minByte + 1);
+        else
+            cursor = std::ranges::copy(list[i], cursor).out;
     }
     std::fill_n(cursor, lanes, Byte{0});
-    // The first ranks hold the longest words.
     std::ranges::sort(std::span{words, count}, std::ranges::greater{}, &Packed::length);
     onHost::memcpy(queue, copy, packed, bytes);
-    // A text above one panel passes no barrier at its start, and a pair of two tall words has a barrier between
-    // its panels. The warps of a thread block must pass the same barriers, so a tall word gives each warp its own block.
-    const Index per_block = tall ? 1 : block_warps;
-    const Index thread_blocks = divCeil(static_cast<Index>(pairs(count)), per_block);
-    queue.enqueue(onHost::ThreadSpec{Vec{thread_blocks}, Vec{lanes * per_block}, executor},
-                  KernelBundle{Compare{}, reinterpret_cast<const Packed*>(copy.data()), count, copy.data(),
-                               scores.data(), boundaries.data(),
-                               static_cast<Index>(longest)});
+    auto const spec = makeFrameSpec(device, pairs(count), tall != 0, executor);
+    const Size frameWidth = static_cast<Size>(spec.getFrameExtents().product());
+    const Size warpsPerBlock = frameWidth / lanes;
+    const Size frames = static_cast<Size>(spec.getNumFrames().product());
+    const Size panel = lanes * width;
+    const Size staged = warpsPerBlock * (panel + 2 * lanes);
+    const Size sharedBytes = staged;
+    auto enqueue = [&](auto tag) {
+        constexpr std::uint32_t Alphabet = decltype(tag)::value;
+        queue.enqueue(spec,
+                      KernelBundle{Compare<Alphabet>{static_cast<std::uint32_t>(sharedBytes)},
+                                   reinterpret_cast<const Packed*>(copy.data()), count, copy.data(),
+                                   scores.data(), boundaries.data(),
+                                   static_cast<Index>(longest), frames * warpsPerBlock});
+    };
+    if constexpr (compressed) {
+        if (byteRange < 32)
+            enqueue(std::integral_constant<std::uint32_t, 32>{});
+        else if (byteRange < 48)
+            enqueue(std::integral_constant<std::uint32_t, 48>{});
+        else if (byteRange < 64)
+            enqueue(std::integral_constant<std::uint32_t, 64>{});
+        else if (byteRange < 80)
+            enqueue(std::integral_constant<std::uint32_t, 80>{});
+        else if (byteRange < 96)
+            enqueue(std::integral_constant<std::uint32_t, 96>{});
+        else if (byteRange < 128)
+            enqueue(std::integral_constant<std::uint32_t, 128>{});
+        else
+            enqueue(std::integral_constant<std::uint32_t, 256>{});
+    } else if (maxByte < 128) {
+        enqueue(std::integral_constant<std::uint32_t, 128>{});
+    } else {
+        enqueue(std::integral_constant<std::uint32_t, 256>{});
+    }
     onHost::wait(queue);
     std::copy_n(scores.data(), pairs(count), output);
 }
-
 } // namespace warps
 
 /**
@@ -401,8 +521,15 @@ constexpr Size block_bits = std::numeric_limits<Bits>::digits;
 /// The scans have one instance for each number of blocks up to this limit. A longer pattern uses a loop.
 constexpr Size max_height = 20;
 
+constexpr unsigned cpu_cacheline_bytes = alpaka::getCachelineSize(alpaka::api::host, alpaka::deviceKind::cpu);
+constexpr unsigned cpu_register_bytes = std::min(
+    alpaka::getArchSimdWidth<std::uint8_t>(alpaka::api::host, alpaka::deviceKind::cpu),
+    cpu_cacheline_bytes / 2);
+
 template<std::unsigned_integral T>
-constexpr unsigned lanes_of = alpaka::getArchSimdWidth<T>(alpaka::api::host, alpaka::deviceKind::cpu);
+constexpr unsigned lanes_of = std::min<unsigned>(
+    alpaka::getArchSimdWidth<T>(alpaka::api::host, alpaka::deviceKind::cpu),
+    cpu_register_bytes / sizeof(T));
 constexpr unsigned native_width = lanes_of<Bits>;
 /// Eight lanes can hold two independent groups of patterns without a second register.
 constexpr bool wide = native_width >= 8;
@@ -416,13 +543,13 @@ bool uniform(Text word) noexcept {
 
 /// Call visit(0) to visit(Count − 1). The fold gives each call a constant index, which a loop does not guarantee.
 template<Size Count>
-ALPAKA_FN_INLINE void each_index(std::invocable<Size> auto&& visit) noexcept {
+ALPAKA_FN_INLINE constexpr void each_index(std::invocable<Size> auto&& visit) noexcept {
     alpaka::apply([&](auto... i) ALPAKA_LAMBDA_INLINE { (visit(i), ...); },
                   alpaka::iotaCVec<Size, Count>());
 }
 
 template<alpaka::concepts::Simd Pack>
-ALPAKA_FN_INLINE Pack load(const typename Pack::value_type* source) noexcept {
+ALPAKA_FN_INLINE constexpr Pack load(const typename Pack::value_type* source) noexcept {
     Pack values;
     values.copyFrom(source, alpaka::AutoAligned{});
     return values;
@@ -440,8 +567,9 @@ struct Stream {
  * A table row holds `pitch` lanes. The rows of two bytes are `stride` lanes apart.
  */
 template<Size Steps, Size Height, alpaka::concepts::Simd V, Size Streams>
-ALPAKA_FN_INLINE void columns(std::array<Changes<V>, Height>& state, const std::array<Stream, Streams>& input,
-                              Size pitch, Size stride, Size first, Size position) noexcept {
+ALPAKA_FN_INLINE constexpr void columns(std::array<Changes<V>, Height>& state,
+                                     const std::array<Stream, Streams>& input,
+                                     Size pitch, Size stride, Size first, Size position) noexcept {
     static_assert(V::width() % Streams == 0);
     constexpr Size lanes_per_text = V::width() / Streams;
     std::array<Carry<V>, Steps> carry{};
@@ -467,8 +595,8 @@ constexpr Size section_steps = V::width() == 1 ? 3 : V::width() == 2 ? 5 : V::wi
 
 /// Keep the active blocks in a fixed-size array for the whole section of text.
 template<Size Active, alpaka::concepts::Simd V, Size Streams>
-void section(Changes<V>* output, const std::array<Stream, Streams>& input, Size pitch, Size stride,
-             Size first, Size begin, Size count) noexcept {
+ALPAKA_FN_INLINE constexpr void section(Changes<V>* output, const std::array<Stream, Streams>& input,
+                                     Size pitch, Size stride, Size first, Size begin, Size count) noexcept {
     std::array<Changes<V>, Active> state;
     std::copy_n(output, Active, state.begin());
     for (Size i = 0; i < count; i += section_steps<V>)
@@ -485,9 +613,9 @@ void section(Changes<V>* output, const std::array<Stream, Streams>& input, Size 
  * Use the least restrictive limits over all pattern lengths m in the pack. The text length is n.
  */
 template<alpaka::concepts::Simd V, Size Streams>
-Size bounded(std::span<Changes<V>> state, const std::array<Stream, Streams>& input, Size pitch,
-             Size shortest, Size longest) noexcept {
-    static constexpr auto by_height = []<Size... H>(std::index_sequence<H...>) {
+ALPAKA_FN_INLINE constexpr Size bounded(std::span<Changes<V>> state,
+             const std::array<Stream, Streams>& input, Size pitch, Size shortest, Size longest) noexcept {
+    constexpr auto by_height = []<Size... H>(std::index_sequence<H...>) {
         return std::array{&section<H + 1, V, Streams>...};
     }(std::make_index_sequence<max_height>{});
     const Size n = input.front().text.size();
@@ -506,7 +634,7 @@ Size bounded(std::span<Changes<V>> state, const std::array<Stream, Streams>& inp
     Savings retired{};
     Size first = 0, end = 0;
     constexpr Size steps = section_steps<V>;
-    constexpr Size interval = V::width() >= 8 ? 48 : 20; // Update the bounds once per section, not once per byte.
+    constexpr Size interval = cpu_cacheline_bytes / 2; // Update the bounds once per section, not once per byte.
     Size j = 0;
     while (n - j >= steps) {
         const Size count = std::min(n - j, interval) / steps * steps;
@@ -544,7 +672,8 @@ Size bounded(std::span<Changes<V>> state, const std::array<Stream, Streams>& inp
 
 /// Scan one or two texts of equal length against packs of `Width` lanes in total. Return the last column.
 template<Size Height, unsigned Width, Size Streams>
-ALPAKA_FN_INLINE auto scan(const std::array<Stream, Streams>& input, Size pitch, Size shortest, Size longest) noexcept {
+ALPAKA_FN_INLINE constexpr auto scan(const std::array<Stream, Streams>& input, Size pitch, Size shortest,
+                                     Size longest) noexcept {
     using V = alpaka::Simd<Bits, Width>;
     std::array<Changes<V>, Height> state;
     state.fill(Changes<V>::ascending());
@@ -613,23 +742,28 @@ constexpr Size capacity(Size height) noexcept {
  * Each table row repeats its first lanes at the end, so a circular range of patterns is one contiguous load.
  */
 struct Band {
+    template<typename T>
+    using MaskBuffer = decltype(onHost::allocHost<T>(std::size_t{1}));
+
     Words members;
     Size height;
     Size pitch;       ///< The number of lanes in a table row.
     Bits letters = 0; ///< The union of the letters of the members.
     static constexpr unsigned short_lanes = lanes_of<std::uint32_t>;
-    std::vector<std::uint32_t> small; ///< The masks of patterns that fit in 32 bits.
-    std::vector<Bits> full;
+    std::optional<MaskBuffer<std::uint32_t>> small; ///< The masks of patterns that fit in 32 bits.
+    std::optional<MaskBuffer<Bits>> full;
 
     template<std::unsigned_integral T>
-    void prepare(std::vector<T>& masks, Size alphabet) {
+    MaskBuffer<T> prepare(Size alphabet) const {
         const Size rows = std::max<Size>(height, 1);
-        masks.resize(alphabet * rows * pitch);
+        auto masks = onHost::allocHost<T>(alphabet * rows * pitch);
+        std::fill_n(masks.data(), masks.getExtents().x(), T{0});
         for (Size i = 0; i < members.size(); ++i) mark(masks.data(), rows, pitch, i, members[i].bytes);
-        for (Size offset = 0; offset < masks.size(); offset += pitch) {
+        for (Size offset = 0; offset < masks.getExtents().x(); offset += pitch) {
             T* row = masks.data() + offset;
             std::copy_n(row, std::min(members.size(), pitch - members.size()), row + members.size());
         }
+        return masks;
     }
 
     Band(Words words, Size alphabet) : members(words), height(words.front().height()) {
@@ -638,15 +772,15 @@ struct Band {
         Size padding = capacity(height) - 1;
         if (height == 1) padding = std::min(padding, words.size() / 2 + native_width - 1);
         pitch = words.size() + padding;
-        if (height == 0) prepare(small, alphabet);
-        else prepare(full, alphabet);
+        if (height == 0) small.emplace(prepare<std::uint32_t>(alphabet));
+        else full.emplace(prepare<Bits>(alphabet));
 
         // A full register of short patterns can share the text loop with the 64-bit registers.
         if constexpr (wide) {
             if (height == 1 && words.size() > short_lanes && words[short_lanes - 1].size() <= 32) {
-                small.resize(alphabet * short_lanes);
+                small.emplace(onHost::allocHost<std::uint32_t>(alphabet * short_lanes));
                 for (Size row = 0; row < alphabet; ++row)
-                    std::copy_n(full.data() + row * pitch, short_lanes, small.data() + row * short_lanes);
+                    std::copy_n(full->data() + row * pitch, short_lanes, small->data() + row * short_lanes);
             }
         }
     }
@@ -683,7 +817,7 @@ struct Band {
         std::array<Changes<V>, Count / lanes> state;
         state.fill(Changes<V>::ascending());
         for (std::uint8_t c : text.bytes) {
-            if constexpr (Prefix) advance(prefix, load<Short>(small.data() + c * short_lanes), {});
+            if constexpr (Prefix) advance(prefix, load<Short>(small->data() + c * short_lanes), {});
             const T* row = table + c * pitch + start;
             each_index<Count / lanes>([&](Size k) ALPAKA_LAMBDA_INLINE {
                 advance(state[k], load<V>(row + k * lanes), {});
@@ -709,7 +843,7 @@ struct Band {
         if constexpr (Width > native_width) {
             if (n <= native_width) return packed<Height, native_width>(start, n, text, result);
         }
-        const std::array input{Stream{full.data() + start, text.bytes}};
+        const std::array input{Stream{full->data() + start, text.bytes}};
         const auto& state = scan<Height, Width>(input, pitch, members.front().size(), members.back().size());
         store(state, 0, start, n, text, result);
     }
@@ -720,7 +854,7 @@ struct Band {
         const auto& first = members[rank];
         const auto& second = members[rank + 1];
         const Size a = rank + 1, b = (rank + 2) % members.size();
-        const std::array input{Stream{full.data() + a, first.bytes}, Stream{full.data() + b, second.bytes}};
+        const std::array input{Stream{full->data() + a, first.bytes}, Stream{full->data() + b, second.bytes}};
         const auto& state = scan<Height, native_width>(input, pitch, first.size(), first.size());
         store(state, 0, a, following(rank), first, result);
         store(state, native_width / 2, b, following(rank + 1), second, result);
@@ -731,7 +865,7 @@ struct Band {
         using V = alpaka::Simd<Bits, native_width>;
         std::vector<Changes<V>> state(height, Changes<V>::ascending());
         for (std::uint8_t c : text.bytes) {
-            const Bits* row = full.data() + c * height * pitch + start;
+            const Bits* row = full->data() + c * height * pitch + start;
             Carry<V> carry{};
             for (Size h = 0; h < height; ++h) carry = advance(state[h], load<V>(row + h * pitch), carry);
         }
@@ -765,11 +899,11 @@ struct Band {
         }
         while (count != 0) {
             const Size n = std::min(capacity(Height), count);
-            if constexpr (Height == 0) flat(small.data(), start, n, text, result);
+            if constexpr (Height == 0) flat(small->data(), start, n, text, result);
             else if constexpr (Height == 1) {
-                if (wide && start == 0 && n > short_lanes && !small.empty())
-                    flat<Bits, true>(full.data(), short_lanes, n - short_lanes, text, result);
-                else flat(full.data(), start, n, text, result);
+                if (wide && start == 0 && n > short_lanes && small.has_value())
+                    flat<Bits, true>(full->data(), short_lanes, n - short_lanes, text, result);
+                else flat(full->data(), start, n, text, result);
             } else if constexpr (Height > max_height) tall(start, n, text, result);
             else packed<Height>(start, n, text, result);
             start += n;
@@ -852,12 +986,16 @@ struct Scan {
 
     ALPAKA_FN_ACC void operator()(Acc auto const& acc, const Work* work) const {
         // The longest texts come first.
-        const Word& text = work->texts[work->texts.size() - 1 - acc[layer::block].idx().x()];
-        for (const Band& band : work->bands) band.evaluate(text, work->result);
+        for (auto idx : onAcc::makeIdxMap(acc, onAcc::worker::threadsInGrid,
+                                          IdxRange{work->texts.size()})) {
+            const Word& text = work->texts[work->texts.size() - 1 - static_cast<Size>(idx.x())];
+            for (const Band& band : work->bands) band.evaluate(text, work->result);
+        }
     }
 };
 
-void all_pairs(alpaka::concepts::Executor auto executor, char** input, Size count, long* output) {
+template<std::size_t BackendIndex>
+void run(alpaka::concepts::Executor auto executor, char** input, Size count, long* output) {
     const Triangle result{count, output};
     std::vector<Word> words;
     Size bytes = 0;
@@ -877,29 +1015,27 @@ void all_pairs(alpaka::concepts::Executor auto executor, char** input, Size coun
         bands.emplace_back(Words{first, last}, alphabet);
         first = last;
     }
+    constexpr auto backend = std::get<BackendIndex>(backends);
     static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
     static auto queue = device.makeQueue(queueKind::blocking);
     const Work work{rest, bands, result};
-    queue.enqueue(onHost::ThreadSpec{Vec{rest.size()}, Vec{Size{1}}, executor}, KernelBundle{Scan{}, &work});
+    auto const spec = warps::makeFrameSpec(device, rest.size(), true, executor);
+    queue.enqueue(spec, KernelBundle{Scan{}, &work});
 }
 
 } // namespace packs
 
+struct Compute {
+    template<std::size_t BackendIndex>
+    static void run(char** input, int count, long* result) {
+        constexpr auto backend = std::get<BackendIndex>(backends);
+        constexpr auto executor = getExecutor(backend);
+        if constexpr (getApi(backend) == api::host)
+            packs::run<BackendIndex>(executor, input, static_cast<Size>(count), result);
+        else
+            warps::run<BackendIndex>(executor, input, static_cast<Index>(count), result);
+    }
+};
 } // namespace
 
-// The result of bddicken/languages. The caller frees the distance array first, then the result.
-struct distances_result_t {
-    long* distances;
-    int count;
-};
-
-extern "C" distances_result_t* distances(char** words, int count) noexcept {
-    const int pairs = count * (count - 1) / 2;
-    auto* result = static_cast<distances_result_t*>(std::malloc(sizeof(distances_result_t)));
-    *result = {static_cast<long*>(std::malloc(sizeof(long) * pairs)), pairs};
-    if (pairs == 0) return result;
-    // The backend of the build decides which dimension of the algorithm goes across its lanes.
-    if constexpr (blocks_across_lanes) warps::all_pairs(executor, words, static_cast<Index>(count), result->distances);
-    else packs::all_pairs(executor, words, static_cast<Size>(count), result->distances);
-    return result;
-}
+LEV_ALPAKA_DEFINE_BACKEND_EXPORTS(Compute)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the driver of one race into build/<race>/compare. Each build starts from an empty directory.
 #
-# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_SOURCE=multicore.cpp]
+# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_ALGORITHMS=Myers]
 #
 # Requirements of all races:
 #   - Clang 22 as clang-22 and clang++-22, with libstdc++ 15.
@@ -66,6 +66,9 @@ library() {
         tail -n 40 "$out/$name.log" >&2
         echo "The build of $name failed. The log is $out/$name.log." >&2
         exit 1
+    fi
+    if [[ $name == levenshtein ]]; then
+        cp "$out/$name"/liblevenshtein_alpaka_*.so "$out/" 2>/dev/null || true
     fi
     local archive=$out/$name/liblevenshtein.a
     if [[ $name != levenshtein ]]; then

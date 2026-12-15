@@ -1,8 +1,11 @@
-# Build the static library `levenshtein` from levenshtein.cpp and the program `check` that checks its distances.
-# The alpaka options of the build enable the backends. The library uses the first enabled backend.
+# Build the static library `levenshtein` and the program `check` that checks its distances.
+# `LEV_ALGORITHMS` selects any combination of Myers, WagnerFischer and WagnerFischerTiled (default: all three).
+# Myers and WagnerFischerTiled build one shared library for each CMake-enabled Alpaka API and select a
+# backend at runtime. WagnerFischer is the CPU-only two_rows implementation.
+# The launch options enable the backends.
 #
-#   CUDA:                cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=<for example 121>
-#                              -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF
+#   CUDA + CPU:          cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=<for example 80>
+#                              -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF
 #   CPU, OpenMP blocks:  cmake -S . -B build/omp -DCMAKE_BUILD_TYPE=Release
 #   CPU, one thread:     cmake -S . -B build/serial -DCMAKE_BUILD_TYPE=Release -Dalpaka_DEP_OMP=OFF
 cmake_minimum_required(VERSION 3.25)
@@ -10,17 +13,120 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_CPU_ARCH native CACHE STRING "CPU target passed to -march")
-set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
-set(LEV_SOURCE levenshtein.cpp CACHE STRING "The source of the library: levenshtein.cpp, multicore.cpp or a file in forms/")
+set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "Maximum warps of a thread block on a GPU, capped by device properties")
+set(LEV_ALGORITHMS "Myers;WagnerFischer;WagnerFischerTiled" CACHE STRING "Enabled algorithms: Myers, WagnerFischer, WagnerFischerTiled")
+set(LEV_SOURCE "" CACHE STRING "Legacy single-source override: multicore.cpp or a file in forms/. Use LEV_ALGORITHMS for Myers, WagnerFischer, WagnerFischerTiled.")
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 
-add_library(levenshtein STATIC ${LEV_SOURCE})
-# A static library passes alpaka on to the link of its users only. check.cpp needs no alpaka header.
-target_link_libraries(levenshtein PRIVATE alpaka::alpaka)
-target_compile_definitions(levenshtein PRIVATE LEV_WARPS_PER_BLOCK=${LEV_WARPS_PER_BLOCK})
-target_compile_options(levenshtein PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=${LEV_CPU_ARCH}>)
-alpaka_finalize(levenshtein)
+# Keep old algorithm source selectors working, but expose LEV_ALGORITHMS as the primary switch.
+set(LEV_LEGACY_SOURCE "")
+if(LEV_SOURCE)
+    get_filename_component(LEV_SOURCE_NAME "${LEV_SOURCE}" NAME)
+    if(LEV_SOURCE_NAME STREQUAL "levenshtein.cpp")
+        set(LEV_ALGORITHMS Myers)
+    elseif(LEV_SOURCE_NAME STREQUAL "levenshtein_tiled.cpp")
+        set(LEV_ALGORITHMS WagnerFischerTiled)
+    elseif(LEV_SOURCE_NAME STREQUAL "two_rows.cpp")
+        set(LEV_ALGORITHMS WagnerFischer)
+    else()
+        set(LEV_LEGACY_SOURCE "${LEV_SOURCE}")
+    endif()
+endif()
+
+if(NOT LEV_LEGACY_SOURCE)
+    set(LEV_KNOWN_ALGORITHMS Myers WagnerFischer WagnerFischerTiled)
+    list(REMOVE_DUPLICATES LEV_ALGORITHMS)
+    if(NOT LEV_ALGORITHMS)
+        message(FATAL_ERROR "LEV_ALGORITHMS is empty. Choose Myers, WagnerFischer, or WagnerFischerTiled.")
+    endif()
+    foreach(algorithm IN LISTS LEV_ALGORITHMS)
+        if(NOT algorithm IN_LIST LEV_KNOWN_ALGORITHMS)
+            message(FATAL_ERROR "Unknown algorithm '${algorithm}'. Choose Myers, WagnerFischer, or WagnerFischerTiled.")
+        endif()
+    endforeach()
+
+    set(ALPAKA_API_LIST Host Cuda Hip OneApi)
+    set(LEV_RUNTIME_APIS "")
+    foreach(api IN LISTS ALPAKA_API_LIST)
+        string(TOLOWER "${api}" api_lower)
+        if(TARGET alpaka::${api_lower})
+            list(APPEND LEV_RUNTIME_APIS "${api_lower}")
+        endif()
+    endforeach()
+
+    set(LEV_ALGORITHM_LIB_TARGETS "")
+    foreach(algorithm IN LISTS LEV_ALGORITHMS)
+        if(algorithm STREQUAL "WagnerFischer")
+            set(lib_target "levenshtein_wagner_fischer_alpaka_host")
+            add_library(${lib_target} SHARED two_rows/two_rows.cpp wagner_fischer_backend.cpp)
+            target_include_directories(${lib_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+            target_compile_definitions(${lib_target} PRIVATE distances=wagner_fischer_distances)
+            target_compile_features(${lib_target} PRIVATE cxx_std_20)
+            target_compile_options(${lib_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=${LEV_CPU_ARCH}>)
+            if(TARGET alpaka::host)
+                target_link_libraries(${lib_target} PRIVATE alpaka::host)
+            else()
+                target_link_libraries(${lib_target} PRIVATE alpaka::alpaka)
+            endif()
+            alpaka_finalize(${lib_target})
+            set_target_properties(${lib_target} PROPERTIES
+                LINKER_LANGUAGE CXX
+                OUTPUT_NAME "levenshtein_alpaka_host_wagner_fischer")
+            list(APPEND LEV_ALGORITHM_LIB_TARGETS "${lib_target}")
+        else()
+            string(TOLOWER "${algorithm}" algorithm_lower)
+            if(algorithm STREQUAL "Myers")
+                set(algorithm_source "${CMAKE_CURRENT_SOURCE_DIR}/levenshtein.cpp")
+                set(file_suffix "")
+            else()
+                set(algorithm_source "${CMAKE_CURRENT_SOURCE_DIR}/levenshtein_tiled.cpp")
+                set(file_suffix "_wagner_fischer_tiled")
+            endif()
+            foreach(api IN LISTS ALPAKA_API_LIST)
+                string(TOLOWER "${api}" api_lower)
+                if(TARGET alpaka::${api_lower})
+                    set(lib_target "levenshtein_${algorithm_lower}_alpaka_${api_lower}")
+                    add_library(${lib_target} SHARED "${algorithm_source}")
+                    target_include_directories(${lib_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+                    target_compile_definitions(${lib_target} PRIVATE
+                        ALPAKA_USE_API=${api}
+                        LEV_WARPS_PER_BLOCK=${LEV_WARPS_PER_BLOCK})
+                    target_link_libraries(${lib_target} PRIVATE alpaka::${api_lower})
+                    target_compile_options(${lib_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=${LEV_CPU_ARCH}>)
+                    alpaka_finalize(${lib_target})
+                    set_target_properties(${lib_target} PROPERTIES
+                        LINKER_LANGUAGE CXX
+                        OUTPUT_NAME "levenshtein_alpaka_${api_lower}${file_suffix}")
+                    list(APPEND LEV_ALGORITHM_LIB_TARGETS "${lib_target}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
+    if(NOT LEV_ALGORITHM_LIB_TARGETS)
+        message(FATAL_ERROR "No Alpaka algorithm library target is available")
+    endif()
+
+    string(REPLACE ";" "," LEV_ALGORITHMS_CSV "${LEV_ALGORITHMS}")
+    string(REPLACE ";" "," LEV_RUNTIME_APIS_CSV "${LEV_RUNTIME_APIS}")
+    add_library(levenshtein STATIC dispatcher.cpp)
+    target_compile_features(levenshtein PUBLIC cxx_std_20)
+    target_compile_definitions(levenshtein PRIVATE
+        LEV_ALGORITHMS_BUILT="${LEV_ALGORITHMS_CSV}"
+        LEV_ALPAKA_RUNTIME_APIS="${LEV_RUNTIME_APIS_CSV}")
+    target_link_libraries(levenshtein PUBLIC ${CMAKE_DL_LIBS})
+    add_dependencies(levenshtein ${LEV_ALGORITHM_LIB_TARGETS})
+else()
+    add_library(levenshtein STATIC "${LEV_LEGACY_SOURCE}")
+    target_link_libraries(levenshtein PRIVATE alpaka::alpaka)
+    target_compile_definitions(levenshtein PRIVATE LEV_WARPS_PER_BLOCK=${LEV_WARPS_PER_BLOCK})
+    target_compile_options(levenshtein PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-march=${LEV_CPU_ARCH}>)
+    alpaka_finalize(levenshtein)
+endif()
 
 add_executable(check check.cpp)
 target_compile_features(check PRIVATE cxx_std_20)
 target_link_libraries(check PRIVATE levenshtein)
+if(NOT LEV_LEGACY_SOURCE)
+    target_compile_definitions(check PRIVATE LEV_RUNTIME_BACKEND)
+    add_dependencies(check ${LEV_ALGORITHM_LIB_TARGETS})
+endif()
