@@ -1,3 +1,5 @@
+// CPU changes from myers-fast.cpp: the SIMD pack width and pruning-check
+// interval are derived from the Alpaka host architecture properties.
 /**
  * Exact byte Levenshtein distances for all pairs of a list of words, on a GPU or on a CPU.
  *
@@ -410,8 +412,15 @@ constexpr Size block_bits = std::numeric_limits<Bits>::digits;
 /// The scans have one instance for each number of blocks up to this limit. A longer pattern uses a loop.
 constexpr Size max_height = 20;
 
+constexpr unsigned cpu_cacheline_bytes = alpaka::getCachelineSize(alpaka::api::host, alpaka::deviceKind::cpu);
+constexpr unsigned cpu_register_bytes = std::min(
+    alpaka::getArchSimdWidth<std::uint8_t>(alpaka::api::host, alpaka::deviceKind::cpu),
+    cpu_cacheline_bytes / 2);
+
 template<std::unsigned_integral T>
-constexpr unsigned lanes_of = alpaka::getArchSimdWidth<T>(alpaka::api::host, alpaka::deviceKind::cpu);
+constexpr unsigned lanes_of = std::min<unsigned>(
+    alpaka::getArchSimdWidth<T>(alpaka::api::host, alpaka::deviceKind::cpu),
+    cpu_register_bytes / sizeof(T));
 constexpr unsigned native_width = lanes_of<Bits>;
 /// Eight lanes can hold two independent groups of patterns without a second register.
 constexpr bool wide = native_width >= 8;
@@ -515,7 +524,7 @@ Size bounded(std::span<Changes<V>> state, const std::array<Stream, Streams>& inp
     Savings retired{};
     Size first = 0, end = 0;
     constexpr Size steps = section_steps<V>;
-    constexpr Size interval = V::width() >= 8 ? 48 : 20; // Update the bounds once per section, not once per byte.
+    constexpr Size interval = cpu_cacheline_bytes / 2; // Update the bounds once per section, not once per byte.
     Size j = 0;
     while (n - j >= steps) {
         const Size count = std::min(n - j, interval) / steps * steps;
