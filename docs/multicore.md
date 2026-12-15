@@ -1,0 +1,86 @@
+# Multicore CPU experiment
+
+[`multicore.cpp`](../multicore.cpp) is an independent CPU entry, not a replacement for the
+[one-thread and GPU references](forms.md). It uses the same C interface, result order and
+[bit update](algorithm.md#the-block-update). It has no thread pool of its own.
+The build selects the alpaka executor. With one worker the same tiles run in sequence.
+
+## Where the parallel work starts
+
+The host reads the lengths, separates the uniform words, sorts the others by decreasing length
+and lists tiles of pairs. There is one blocking launch. Each alpaka block starts with a different
+tile, then claims further tiles with `onAcc::atomicAdd`. This puts the long comparisons at the
+front of one list rather than at the front of one worker's local range.
+
+Each tile builds its own match masks. There is no global alphabet, table construction barrier
+or result merge. A worker retains scratch space, but rebuilds every mask it reads from the current
+input. For a compact range of text bytes on a wide SIMD machine, a comparison of 64 pattern
+bytes produces a whole mask with `SimdMask::toBits()`. Otherwise the worker sets one bit per byte.
+
+The tiles partition the pairs:
+
+- A word of one repeated byte uses the [closed form](algorithm.md#the-cpu-placement). For two
+  such words, the earlier one in the partition is the pattern. Wide packs count matches by run
+  so that leading runs write separate output rows. Narrow packs make one histogram per text.
+- Patterns of at most 64 bytes use independent registers without carries. Several short texts
+  can reuse a tile's masks. Each text writes only its pairs with later patterns in the sorted list.
+- Longer words form groups of up to four adjacent block counts. Within a group of size n,
+  each text scans the next ⌊(n−1)/2⌋ patterns in circular order. For even n only the first
+  half also compares the opposite word.
+- Between groups, full packs of longer patterns scan the shorter texts. The rectangle left
+  over turns around: the remaining long words become texts. This avoids dedicating a
+  full register to a small remainder of long patterns.
+
+Every pair therefore has one writer, even for equal lengths, duplicate words or a partial pack.
+The writer uses the two original indices, not the positions in the sorted list.
+
+## Two stripes in one register
+
+With eight 64-bit lanes, a circular group of nine long words gives nine tiles of four pairs.
+Instead of leaving half the register idle or coupling the schedules of two texts, each tile
+splits the pattern blocks into two consecutive stripes. The lower lanes advance the first
+stripe at byte j. The upper lanes advance the second stripe at byte j−2. Within each stripe,
+the carry travels down successive registers. Only the carry between stripes crosses lanes.
+A delay of two ticks lets the processor overlap independent columns.
+
+Initially the second stripe gets no matches and a horizontal difference of zero. Its
+ascending column stays unchanged. Two extra ticks flush the final text bytes through it.
+Each extra tick also advances the first stripe, changing the sum of its vertical differences
+by y−1, where y is the horizontal difference at the stripe boundary. The last two carries
+still hold these differences. Adding 1−y for each tick undoes the change; the two stored
+carry bits, [y ≤ 0] and [y = −1], sum to exactly 1−y.
+
+On a narrow CPU, full packs of long patterns instead use the
+[active row bounds](algorithm.md#the-bounded-scan) with the upper bound max(m,n).
+The scan overlaps five text columns inside a section. The ordinary loop over blocks
+also handles patterns taller than the fixed-size instances.
+
+## Reproduce
+
+Use the [pinned sources and toolchain](reproduce.md). This comparison needs OpenMP,
+alpaka, the `languages` input and C reference, and on AVX2 x86-64 the eliancode sources.
+The example uses four available physical cores; choose the CPU numbers for the machine.
+
+```bash
+words=third_party/languages/levenshtein/levenshtein-words.txt
+CC=clang-22 CXX=clang++-22 cmake -S . -B build/tiles -DCMAKE_BUILD_TYPE=Release \
+    -DLEV_SOURCE=multicore.cpp -Dalpaka_DEP_OMP=ON
+cmake --build build/tiles
+OMP_NUM_THREADS=4 build/tiles/check "$words"
+
+bench/build.sh multicore
+OMP_NUM_THREADS=4 taskset -c 0-3 build/multicore/compare "$words"
+```
+
+Without a word list, the driver runs only the boundary checks. The timed entries are
+`alpaka` (the new source), `alpaka-control` (the same function), `patterns`
+(the original CPU form with the same executor) and, where available, `eliancode`.
+`LEV_ALPAKA_ONLY=1 bench/build.sh multicore` builds only the candidate and its control.
+
+Each entry of each run gets a separate child process so that another entry's waiting workers
+cannot take its cores. The driver uses a fixed OpenMP team size and gives eliancode the same
+thread count. As in the [other races](method.md), each run has 51 timed passes, each preceded
+by a warm-up. The timer includes allocation, preparation, scheduling, computation and result
+writes. The driver checks every distance of every pass against the C reference. Report the
+median of three run medians and the control on a quiet machine. Shared development runs
+are not race results.

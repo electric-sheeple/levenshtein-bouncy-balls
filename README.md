@@ -42,4 +42,6 @@
 - Two-row race animation: `results/rows-ryzen-9950x3d.tsv`. AMD Ryzen 9 9950X3D, one core.
 <!-- The lines of bench/tables.py end here. -->
 
+Multicore CPU experiment: [implementation](multicore.cpp) · [algorithm and comparison](docs/multicore.md).
+
 Documents: [method](docs/method.md) · [results](docs/results.md) · [algorithm](docs/algorithm.md) · [tuning](docs/tuning.md) · [forms](docs/forms.md) · [two rows](docs/two_rows.md) · [reproduce](docs/reproduce.md)
