@@ -22,8 +22,8 @@ The tiles partition the pairs:
 - A word of one repeated byte uses the [closed form](algorithm.md#the-cpu-placement). For two
   such words, the earlier one in the partition is the pattern. Wide packs count matches by run
   so that leading runs write separate output rows. Narrow packs make one histogram per text.
-- Patterns of at most 64 bytes use independent registers without carries. Several short texts
-  can reuse a tile's masks. Each text writes only its pairs with later patterns in the sorted list.
+- Patterns of at most 64 bytes share the lanes of independent registers. Several texts can
+  reuse a tile's masks. Each text writes only its pairs with later patterns in the sorted list.
 - Longer words form groups of up to four adjacent block counts. Within a group of size n,
   each text scans the next ⌊(n−1)/2⌋ patterns in circular order. For even n only the first
   half also compares the opposite word.
@@ -33,6 +33,19 @@ The tiles partition the pairs:
 
 Every pair therefore has one writer, even for equal lengths, duplicate words or a partial pack.
 The writer uses the two original indices, not the positions in the sorted list.
+
+## Several patterns in one lane
+
+In decreasing length order, place each short pattern in the first 64-bit lane that fits it.
+Leave two blank rows between neighbors. On the 72-word input the 30 nonuniform short patterns
+fit in 16 lanes. Only the layout is shared between workers.
+
+At each byte clear the positive vertical differences in the blank rows before the addition.
+The match mask already has zeros there. In the first blank row, both addends are zero, so
+a carry from the previous pattern stops. In the second, the sum is zero too. Both outgoing
+horizontal bits are therefore zero, the required boundary condition for the next pattern.
+The negative vertical differences need no masking on the way in. Count the final differences
+only over the rows belonging to each pattern.
 
 ## Two stripes in one register
 

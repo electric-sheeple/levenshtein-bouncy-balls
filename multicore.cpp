@@ -29,18 +29,20 @@ using Size = std::size_t;
 using Byte = unsigned char;
 using Bits = std::uint64_t;
 using Text = std::span<const Byte>;
-template<class T>
-constexpr unsigned width_of = getArchSimdWidth<T>(api::host, deviceKind::cpu);
-constexpr unsigned lanes = width_of<Bits>;
+constexpr unsigned lanes = getArchSimdWidth<Bits>(api::host, deviceKind::cpu);
 constexpr unsigned flat_registers = 8;
 constexpr Size bits = 64;
 constexpr Size blocks(Size length) { return divCeil(length, bits); }
+constexpr Bits low_bits(Size rows) { return ~Bits{} >> (bits - rows); }
 
 struct Word {
     Text bytes;
-    Size index;
+    unsigned index;
+    unsigned short slot = 0; // For short patterns: lane and first row within the lane.
+    Byte offset = 0;
 
     Size size() const { return bytes.size(); }
+    Bits live() const { return low_bits(size()) << offset; }
     bool uniform() const {
         return size() < 2 || std::memcmp(bytes.data(), bytes.data() + 1, size() - 1) == 0;
     }
@@ -65,23 +67,22 @@ struct Carry {
 /// One bit per row: the vertical differences of one column of the edit matrix.
 template<class V>
 struct Column {
-    using Block = typename V::value_type;
-    static constexpr Block last = sizeof(Block) * 8 - 1;
-    V up = V::fill(~Block{}), down{};
+    V up = V::fill(~Bits{}), down{};
 
-    ALPAKA_FN_INLINE Carry<V> step(V match, Carry<V> in) {
+    ALPAKA_FN_INLINE Carry<V> step(V match, Carry<V> in, V live = V::fill(~Bits{})) {
         const V free = match | down;
-        const V sum = ((match & up) + up) + in.negative;
-        const V nonpositive = (up | match | sum) & (down ^ ~Block{});
-        const V negative = up & (match | (sum ^ ~Block{}));
-        const V above = (nonpositive << Block{1}) | in.nonpositive;
-        up = (((negative << Block{1}) | in.negative) & free) | (above & (free ^ ~Block{}));
-        down = free & (above ^ ~Block{});
-        return {nonpositive >> last, negative >> last};
+        // Match bits are already zero outside live; mask both operands in parallel.
+        const V active = up & live;
+        const V sum = ((match & up) + active) + in.negative;
+        const V nonpositive = (active | match | sum) & (down ^ ~Bits{});
+        const V negative = active & (match | (sum ^ ~Bits{}));
+        const V above = (nonpositive << Bits{1}) | in.nonpositive;
+        up = (((negative << Bits{1}) | in.negative) & free) | (above & (free ^ ~Bits{}));
+        down = free & (above ^ ~Bits{});
+        return {nonpositive >> Bits{63}, negative >> Bits{63}};
     }
 
-    int sum(Size lane, Size rows) const {
-        const Block live = ~Block{} >> (last + 1 - rows);
+    int sum(Size lane, Bits live) const {
         return alpaka::popcount(up[lane] & live) - alpaka::popcount(down[lane] & live);
     }
 };
@@ -104,11 +105,9 @@ struct Tile {
         return group[i < group.size() ? i : i - group.size()];
     }
 
-    template<class T = Bits>
-    const T* masks(Size rows, Size width) const {
+    const Bits* masks(Size rows, Size width) const {
         // Only rows that a text can read need clearing. Reuse storage, never match information.
-        static thread_local std::vector<T> table;
-        constexpr Size block_bits = 8 * sizeof(T);
+        static thread_local std::vector<Bits> table;
         const Size pitch = rows * width;
         if (table.size() < 256 * pitch) table.resize(256 * pitch);
         Byte lo = 255, hi = 0;
@@ -117,7 +116,7 @@ struct Tile {
                 lo = std::min(lo, c);
                 hi = std::max(hi, c);
             }
-        if constexpr (lanes >= 8 && sizeof(T) == sizeof(Bits)) {
+        if constexpr (lanes >= 8) {
             // A comparison produces a whole block of matches if the text alphabet is compact.
             if (hi - lo < 64 && rows > 1) {
                 for (Size lane = 0; lane < count; ++lane) {
@@ -139,38 +138,44 @@ struct Tile {
                 return table.data();
             }
         }
-        std::fill_n(table.data() + lo * pitch, (hi - lo + 1) * pitch, T{});
-        for (Size lane = 0; lane < count; ++lane) {
-            const Text bytes = pattern(lane).bytes;
-            for (Size i = 0; i < bytes.size(); ++i)
-                table[bytes[i] * pitch + (i / block_bits) * width + lane] |= T{1} << (i % block_bits);
+        std::fill_n(table.data() + lo * pitch, (hi - lo + 1) * pitch, Bits{});
+        if (rows == 1) {
+            for (const Word& p : group)
+                for (Size i = 0; i < p.size(); ++i)
+                    table[p.bytes[i] * pitch + p.slot] |= Bits{1} << (p.offset + i);
+        } else {
+            for (Size lane = 0; lane < count; ++lane) {
+                const Text bytes = pattern(lane).bytes;
+                for (Size i = 0; i < bytes.size(); ++i)
+                    table[bytes[i] * pitch + (i / bits) * width + lane] |= Bits{1} << (i % bits);
+            }
         }
         return table.data();
     }
 
-    /// The one-block case has no carry. Several registers can advance independently.
-    template<unsigned Registers, class T = Bits>
+    using Pack = Simd<Bits, lanes>;
+
+    /// Two blank bits separate adjacent patterns. Clearing up in the first stops an
+    /// addition carry. The second then sends zero horizontal bits into the next pattern.
+    template<unsigned Registers>
     void flat(Triangle result) const {
-        constexpr unsigned width = width_of<T>;
         if constexpr (Registers > 1)
-            if (count <= (Registers - 1) * width) return flat<Registers - 1, T>(result);
-        using V = Simd<T, width>;
-        constexpr Size pitch = Registers * width;
-        const T* table = masks<T>(1, pitch);
+            if (count <= (Registers - 1) * lanes) return flat<Registers - 1>(result);
+        constexpr Size pitch = Registers * lanes;
+        const Bits* table = masks(1, pitch);
+        std::array<Pack, Registers> live{};
+        for (const Word& p : group) live[p.slot / lanes][p.slot % lanes] |= p.live();
         for (const Word& text : texts) {
-            std::array<Column<V>, Registers> state{};
+            std::array<Column<Pack>, Registers> state{};
             for (Byte c : text.bytes)
                 for (Size k = 0; k < Registers; ++k)
-                    state[k].step(load<V>(table + c * pitch + k * width), {});
-            for (Size i = 0; i < count; ++i) {
-                const Word& p = pattern(i);
+                    state[k].step(load<Pack>(table + c * pitch + k * lanes), {}, live[k]);
+            for (const Word& p : group) {
                 if (&p > &text)
-                    result.put(text, p, text.size() + state[i / width].sum(i % width, p.size()));
+                    result.put(text, p, text.size() + state[p.slot / lanes].sum(p.slot % lanes, p.live()));
             }
         }
     }
-
-    using Pack = Simd<Bits, lanes>;
 
     /// N adjacent text positions have independent carries. Give each block a constant
     /// index so the compiler can hold the active columns in registers for this section.
@@ -222,7 +227,7 @@ struct Tile {
             for (Size h = first_block; h < end; ++h) {
                 if (h != first_block && end == H) break;
                 for (Size i = 0; i < lanes; ++i)
-                    edge[i] += bits - state[h].sum(i, bits);
+                    edge[i] += bits - state[h].sum(i, ~Bits{});
                 if (h == first_block && h + 1 < H && 2 * j > top + std::ranges::max(edge)) {
                     saved = edge;
                     ++first_block;
@@ -260,7 +265,7 @@ struct Tile {
             const Word& p = pattern(i);
             Size score = text.size();
             for (Size h = 0; h < blocks(p.size()); ++h)
-                score += state[h].sum(i, std::min(bits, p.size() - h * bits));
+                score += state[h].sum(i, low_bits(std::min(bits, p.size() - h * bits)));
             result.put(text, p, score);
         }
     }
@@ -311,7 +316,7 @@ struct Tile {
             Size score = text.size();
             for (const auto& y : history) score += y.nonpositive[i] + y.negative[i];
             for (Size h = 0; h < blocks(p.size()); ++h)
-                score += state[h % Rows].sum(i + (h / Rows) * width, std::min(bits, p.size() - h * bits));
+                score += state[h % Rows].sum(i + (h / Rows) * width, low_bits(std::min(bits, p.size() - h * bits)));
             result.put(text, p, score);
         }
     }
@@ -351,11 +356,7 @@ struct Tile {
 
     void evaluate(Triangle result) const {
         if (height == 0) return runs(result);
-        if (height == 1) {
-            if constexpr (lanes <= 2)
-                if (group.front().size() <= 32) return flat<flat_registers, std::uint32_t>(result);
-            return flat<flat_registers>(result);
-        }
+        if (height == 1) return flat<flat_registers>(result);
         if constexpr (lanes >= 4 && lanes % 2 == 0) {
             if (height >= 6 && height <= 16 && count <= lanes / 2) {
                 static constexpr auto stripes = []<Size... I>(std::index_sequence<I...>) {
@@ -403,7 +404,7 @@ void rectangle(std::vector<Tile>& tiles, Words patterns, Words texts) {
 void solve(char** input, Triangle result) {
     std::vector<Word> words;
     words.reserve(result.count);
-    for (Size i = 0; i < result.count; ++i)
+    for (unsigned i = 0; i < result.count; ++i)
         words.push_back({{reinterpret_cast<const Byte*>(input[i]), std::strlen(input[i])}, i});
     auto rest = std::ranges::partition(words, &Word::uniform);
     std::ranges::sort(rest, std::greater{}, &Word::size);
@@ -442,20 +443,30 @@ void solve(char** input, Triangle result) {
         start = end;
     }
 
-    // Group several short texts behind the same table. Each owns only patterns later in the list.
-    Size split = texts.size();
-    if constexpr (lanes <= 2)
-        while (split > start && texts[split - 1].size() <= 32) --split;
-    for (Size i = 0; i < texts.size();) {
-        const Size batch = i < start ? batch_size(texts.subspan(i, start - i)) : std::min<Size>(6, texts.size() - i);
-        for (Size k = std::max(start, i + 1); k < texts.size();) {
-            const Size width = flat_registers * (k < split ? lanes : width_of<std::uint32_t>);
-            const Size end = k < split ? split : texts.size();
-            const Words patterns = texts.subspan(k, std::min(width, end - k));
-            k += patterns.size();
-            tiles.push_back({texts.subspan(i, batch), patterns, 0, patterns.size(), 1});
+    // Place each short pattern in the first lane with enough free rows, longest first.
+    // Reuse the layout for all texts. Each text owns only pairs with later patterns.
+    auto remaining = std::span{rest}.subspan(start);
+    while (!remaining.empty()) {
+        std::array<Byte, flat_registers * lanes> next{};
+        Size used = 0, n = 0;
+        for (Word& p : remaining) {
+            Size k = 0;
+            while (k < used && next[k] + p.size() > bits) ++k;
+            if (k == next.size()) break;
+            p.slot = k;
+            p.offset = next[k];
+            next[k] += p.size() + 2; // Two guard rows, unless this is the last pattern in the lane.
+            used = std::max(used, k + 1);
+            ++n;
         }
-        i += batch;
+        const Words patterns = remaining.first(n);
+        remaining = remaining.subspan(n);
+        const Size end = texts.size() - remaining.size() - 1;
+        for (Size i = 0; i < end;) {
+            const Size batch = i < start ? batch_size(texts.subspan(i, start - i)) : std::min<Size>(6, end - i);
+            tiles.push_back({texts.subspan(i, batch), patterns, 0, used, 1});
+            i += batch;
+        }
     }
     const Words runs = Words{words}.first(words.size() - texts.size());
     if (!runs.empty()) {

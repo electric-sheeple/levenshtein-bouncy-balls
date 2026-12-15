@@ -95,6 +95,15 @@ void check_boundaries() {
     words.push_back(duplicate);
     check(words);
 
+    // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
+    // Send long carries through the first and change the matches on either side of the guards.
+    for (char c : {'b', static_cast<char>(255)}) {
+        const auto run = [c](int n) { return std::string(n - 1, 'a') + c; };
+        check({run(96), run(60), run(2), run(31), run(31), run(29), run(20), run(11), run(3), run(64)});
+        check({run(67), run(29), run(20), run(11)});
+        check({run(65), run(60), run(2)});
+    }
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
