@@ -127,7 +127,7 @@ struct Nothing {
  * exchange them. A lane that waits for its text does not commit: its block keeps its column.
  */
 template<class V, class Between = Nothing>
-ALPAKA_FN_INLINE ALPAKA_FN_HOST_ACC constexpr Carry<V> advance(Changes<V>& column, const V& matches, const Carry<V>& carry,
+ALPAKA_FN_INLINE constexpr Carry<V> advance(Changes<V>& column, const V& matches, const Carry<V>& carry,
                                                    Between&& between = {}, bool commit = true) {
     auto& [up, down] = column;
     // The match and the left cell give d = 0 for a row alone.
@@ -210,10 +210,10 @@ struct Matches {
     Bits* column;
     Index workers;
 
-    ALPAKA_FN_ACC constexpr Bits& low(Byte c) const { return column[(c % 16) * workers]; }
-    ALPAKA_FN_ACC constexpr Bits& high(Byte c) const { return column[(16 + c / 16) * workers]; }
+    constexpr Bits& low(Byte c) const { return column[(c % 16) * workers]; }
+    constexpr Bits& high(Byte c) const { return column[(16 + c / 16) * workers]; }
 
-    ALPAKA_FN_ACC constexpr void prepare(const Byte* pattern, Index length) const {
+    constexpr void prepare(const Byte* pattern, Index length) const {
         for (Index i = 0; i < 32; ++i) column[i * workers] = 0;
         for (Index i = 0; i < width && i < length; ++i) {
             const Byte c = pattern[i];
@@ -222,7 +222,7 @@ struct Matches {
         }
     }
 
-    ALPAKA_FN_ACC constexpr Bits operator[](Byte c) const { return low(c) & high(c); }
+    constexpr Bits operator[](Byte c) const { return low(c) & high(c); }
 };
 
 /// The horizontal differences between two panels: one packed carry for each text byte.
@@ -459,13 +459,13 @@ bool uniform(Text word) noexcept {
 
 /// Call visit(0) to visit(Count − 1). The fold gives each call a constant index, which a loop does not guarantee.
 template<Size Count>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr void each_index(std::invocable<Size> auto&& visit) noexcept {
+ALPAKA_FN_INLINE constexpr void each_index(std::invocable<Size> auto&& visit) noexcept {
     alpaka::apply([&](auto... i) ALPAKA_LAMBDA_INLINE { (visit(i), ...); },
                   alpaka::iotaCVec<Size, Count>());
 }
 
 template<alpaka::concepts::Simd Pack>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr Pack load(const typename Pack::value_type* source) noexcept {
+ALPAKA_FN_INLINE constexpr Pack load(const typename Pack::value_type* source) noexcept {
     Pack values;
     values.copyFrom(source, alpaka::AutoAligned{});
     return values;
@@ -483,7 +483,7 @@ struct Stream {
  * A table row holds `pitch` lanes. The rows of two bytes are `stride` lanes apart.
  */
 template<Size Steps, Size Height, alpaka::concepts::Simd V, Size Streams>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr void columns(std::array<Changes<V>, Height>& state,
+ALPAKA_FN_INLINE constexpr void columns(std::array<Changes<V>, Height>& state,
                                      const std::array<Stream, Streams>& input,
                                      Size pitch, Size stride, Size first, Size position) noexcept {
     static_assert(V::width() % Streams == 0);
@@ -511,7 +511,7 @@ constexpr Size section_steps = V::width() == 1 ? 3 : V::width() == 2 ? 5 : V::wi
 
 /// Keep the active blocks in a fixed-size array for the whole section of text.
 template<Size Active, alpaka::concepts::Simd V, Size Streams>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr void section(Changes<V>* output, const std::array<Stream, Streams>& input,
+ALPAKA_FN_INLINE constexpr void section(Changes<V>* output, const std::array<Stream, Streams>& input,
                                      Size pitch, Size stride, Size first, Size begin, Size count) noexcept {
     std::array<Changes<V>, Active> state;
     std::copy_n(output, Active, state.begin());
@@ -529,7 +529,7 @@ ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr void section(Changes<V>* output, const 
  * Use the least restrictive limits over all pattern lengths m in the pack. The text length is n.
  */
 template<alpaka::concepts::Simd V, Size Streams>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr Size bounded(std::span<Changes<V>> state,
+ALPAKA_FN_INLINE constexpr Size bounded(std::span<Changes<V>> state,
              const std::array<Stream, Streams>& input, Size pitch, Size shortest, Size longest) noexcept {
     constexpr auto by_height = []<Size... H>(std::index_sequence<H...>) {
         return std::array{&section<H + 1, V, Streams>...};
@@ -588,7 +588,7 @@ ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr Size bounded(std::span<Changes<V>> stat
 
 /// Scan one or two texts of equal length against packs of `Width` lanes in total. Return the last column.
 template<Size Height, unsigned Width, Size Streams>
-ALPAKA_FN_INLINE ALPAKA_FN_ACC constexpr auto scan(const std::array<Stream, Streams>& input, Size pitch, Size shortest,
+ALPAKA_FN_INLINE constexpr auto scan(const std::array<Stream, Streams>& input, Size pitch, Size shortest,
                                      Size longest) noexcept {
     using V = alpaka::Simd<Bits, Width>;
     std::array<Changes<V>, Height> state;
