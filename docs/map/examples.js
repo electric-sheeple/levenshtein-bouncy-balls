@@ -255,14 +255,19 @@ function diagonalMasks(packed) {
   };
 }
 
+export function distances(pattern,text) {
+  // Compute ordinary edit distance first, then display either representation exactly.
+  const d = range(pattern.length + 1).map(i => [i]);
+  d[0] = range(text.length + 1);
+  for (let i=1;i<=pattern.length;i++) for (let j=1;j<=text.length;j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (pattern[i - 1] !== text[j - 1]));
+  return d;
+}
+
 function matrix(id, numeric, shortPattern) {
   const [pattern, text] = numeric || shortPattern ? ['sling', 'string'] : ['string', 'sling'];
   const rows = range(pattern.length + 1), cols = range(text.length + 1);
-  // Compute ordinary edit distance first, then display either representation exactly.
-  const d = rows.map(i => [i]);
-  d[0] = cols;
-  for (const i of rows.slice(1)) for (const j of cols.slice(1))
-    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (pattern[i - 1] !== text[j - 1]));
+  const d = distances(pattern,text);
   const mask = !numeric && ['U3', 'U4'].includes(id);
   const score = (i, j) => numeric ? i + j - d[i][j] : d[i][j];
   const title = numeric ? 'Numeric scores' : mask ? 'Match bits' : 'Vertical differences';

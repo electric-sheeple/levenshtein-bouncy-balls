@@ -7,7 +7,7 @@ import {partName} from './diagram.js';
 export const colors = {P:'#46f3cf', J:'#62bcff', L:'#be98ff', U:'#ffb15e', R:'#ff7ba0'};
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const tau = Math.PI * 2;
-const home = {yaw:.22, pitch:.40, x:0, y:4.38, z:0, zoom:1};
+const home = {yaw:.22, pitch:.40, x:0, y:4.38, z:0, zoom:1, panX:0, panY:0};
 const labels = {
   P1:'Runs', P2:'Disjoint sets', P3:'Orientation',
   J1:'Ownership', J2:'Split jobs', J3:'Rectangles', J4:'Schedule', J5:'Claim size', J6:'Placement', J7:'GPU index',
@@ -38,7 +38,7 @@ function camera(view,w,h) {
     x -= view.x; y -= view.y; z -= view.z;
     const r = x*sin+z*cos, depth = r*forward+y*up;
     const s = 23/Math.max(3,23-depth);
-    return {x:w/2+(x*cos-z*sin)*sx*s, y:h*.45+(r*up-y*forward)*sy*s, s};
+    return {x:w*(.5+view.panX)+(x*cos-z*sin)*sx*s, y:h*(.45+view.panY)+(r*up-y*forward)*sy*s, s};
   }
   return {project,sx,sy};
 }
@@ -171,7 +171,12 @@ export function createSky(box,actions) {
   const canvas=box.querySelector('canvas'), ctx=canvas.getContext('2d');
   const backdrop=document.createElement('canvas'), bg=backdrop.getContext('2d');
   const problem=box.querySelector('.problem');
-  const nodes={}, chips={};
+  const nodes={}, chips={}, regions=[];
+  const token=document.createElement('span');
+  token.className='flight-token';
+  token.setAttribute('aria-hidden','true');
+  box.append(token);
+  let origin, letter, started;
   let view={...home}, goal={...home}, model, frame, last=0, time=0, travel=7;
   let width=0, height=0, resize=true, baseDirty=true, anchors={}, lens, layout, drag;
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
@@ -204,16 +209,26 @@ export function createSky(box,actions) {
     lens=camera(view,width,height);
     const {project,sx,sy}=lens;
     atmosphere(bg,width,height,project);
-    anchors=drawBoard(bg,project,{...model.target,active:model.parts,hover:model.hover,scale:sx});
+    regions.length=0;
+    anchors=drawBoard(bg,project,{...model.target,active:model.parts,hover:model.hover,scale:sx,regions});
     for(const id of Object.keys(chips)) chips[id].hidden=!(id in anchors);
     for(const [id,p] of Object.entries(anchors)) {
       const el=chips[id] ||= button('chip-pin',id,'chip');
       const hot=model.parts.has(id);
       el.hidden=false;
       el.classList.toggle('hot',hot);
+      el.setAttribute('aria-pressed',String(model.hover===id));
       el.textContent=partName(id,model.target.gpu);
       el.setAttribute('aria-label','Inspect '+el.textContent);
       const screen=project(...p);
+      // On the two cards the host straddles both rows. Keep its long label
+      // between its neighbors even when the camera swings past the bracket.
+      if(id==='host' && model.target.device!=='gb10-gpu') {
+        const [back,front]=model.target.device==='ada'?['scheduler','cache']:['registers','lanes'];
+        const lo=project(...anchors[back]).y, hi=project(...anchors[front]).y;
+        const gap=Math.min((hi-lo)/2,el.offsetHeight+2);
+        screen.y=clamp(screen.y,lo+gap,hi-gap);
+      }
       place(el,{x:screen.x,y:screen.y+Math.min(14,sy*.23)});
     }
     layout=positions(project,clamp(Math.min(sx,sy)*1.12,width<=620?35:48,61));
@@ -223,10 +238,17 @@ export function createSky(box,actions) {
       place(el,p);
       // Suppress a secondary label rather than painting over another switch.
       el.classList.toggle('named',showNames && !Object.values(layout).some(q =>
-        q!==p && q.y>p.y+5 && q.y<p.y+49 && Math.abs(q.x-p.x)<49));
+        q!==p && q.y>p.y+5 && q.y<p.y+56 && Math.abs(q.x-p.x)<49));
     }
-    const sky=project(0,8.85,0);
-    place(problem,{x:sky.x,y:sky.y});
+    // Anchor the input to the viewport, including during close inspection.
+    // The tangle and board still use a single shared perspective camera.
+    origin={x:width/2,y:clamp(height*.065,29,60)};
+    place(problem,origin);
+    const cursor=problem.querySelector('.reading');
+    if(cursor) {
+      const r=cursor.getBoundingClientRect(), parent=box.getBoundingClientRect();
+      letter={x:r.left+r.width/2-parent.left,y:r.bottom-parent.top};
+    }
     baseDirty=false;
   }
   function draw(now) {
@@ -256,40 +278,80 @@ export function createSky(box,actions) {
       el.firstElementChild.style.transform='translateY('+offset+'px)';
     }
     ctx.drawImage(backdrop,0,0,width,height);
-    const sky=project(0,8.85,0);
-    wires(ctx,points,model,{x:sky.x,y:sky.y+20},time,sx,sy);
+    wires(ctx,points,model,{x:origin.x,y:origin.y+20},time,sx,sy);
+    const start=points[model.preview];
     if(model.hover) {
-      // Trace a component back to every decision that uses it.
+      // The pinned component remains visible alongside the playhead.
       const end=project(...anchors[model.hover]);
-      model.clients.forEach((id,i)=>lightning(ctx,points[id],end,time,i,sx));
-    } else {
-      const start=points[model.preview||model.selected];
-      [...model.parts].forEach((id,i)=>lightning(ctx,start,project(...anchors[id]),time,i,sx));
+      model.clients.forEach((id,i)=>{
+        if(model.beat) line(ctx,points[id],end,'#81eaf966',1.25);
+        else lightning(ctx,points[id],end,time,i,sx);
+      });
+    }
+    if(!model.hover || model.beat) {
+      model.resources.forEach((id,i)=>lightning(ctx,start,project(...anchors[id]),time,i,sx));
+    }
+    if(!token.hidden) {
+      const end=project(...anchors[model.resources[0]]);
+      const read=model.beat.compare;
+      const t=motion && model.playing?clamp((now-started)/model.beat.duration,0,1):.5;
+      const a=read?letter:start, b=read?start:end;
+      const p=curve(a,{x:a.x+28,y:a.y+(b.y-a.y)*.55},{x:b.x-12,y:b.y-(b.y-a.y)*.3},b)(t);
+      place(token,{x:p.x+9,y:p.y-(read?0:16)});
     }
     if(moving || motion) schedule();
   }
 
-  function orbit(e) {
-    if(!drag || drag.id!==e.pointerId) return;
-    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-    if(!drag.moved && Math.abs(dx)+Math.abs(dy)<5) return;
-    if(!drag.moved) {box.setPointerCapture(e.pointerId); actions.interrupt(); drag.moved=true}
-    travel=12;
-    goal.yaw=clamp(drag.yaw+dx*.005,-1.23,1.23);
-    goal.pitch=clamp(drag.pitch-dy*.004,.10,.95);
+  // Translation is in viewport units, so a resize preserves the composition.
+  function pan(x,y) {
+    goal.panX=clamp(x,-1.5,1.5);
+    goal.panY=clamp(y,-1.5,1.5);
     schedule();
   }
-  box.addEventListener('pointerdown',e=>{
-    if(e.button!==0 || e.target.closest('.camera, .flight-tip')) return;
-    drag={x:e.clientX,y:e.clientY,id:e.pointerId,yaw:goal.yaw,pitch:goal.pitch};
+  function partAt(e) {
+    if(e.target!==box) return;
+    const scale=ctx.getTransform().a;
+    // Test front to back in reverse paint order.
+    return regions.findLast(r=>ctx.isPointInPath(r.face,e.offsetX*scale,e.offsetY*scale))?.id;
+  }
+  let dragged=false;
+  box.addEventListener('click',e=>{
+    if(dragged) return;
+    const part=partAt(e);
+    if(part) actions.inspect(part);
   });
-  box.addEventListener('pointermove',orbit);
-  const release=()=>{drag=null};
+  box.addEventListener('pointerdown',e=>{
+    dragged=false;
+    if(!e.isPrimary || (e.button!==0 && e.button!==2) || e.target.closest('.camera, .flight-tip')) return;
+    drag={x:e.clientX,y:e.clientY,id:e.pointerId,from:{...view},
+      pan:e.button===2 || e.shiftKey || box.classList.contains('panning')};
+  });
+  box.addEventListener('pointermove',e=>{
+    if(!drag && e.pointerType==='mouse') box.classList.toggle('over-part',Boolean(partAt(e)));
+    if(!drag || drag.id!==e.pointerId) return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(!dragged && Math.abs(dx)+Math.abs(dy)<5) return;
+    if(!dragged) {box.setPointerCapture(e.pointerId); actions.manual(); dragged=true}
+    travel=14;
+    const from=drag.from;
+    if(drag.pan) {pan(from.panX+dx/width,from.panY+dy/height);return}
+    goal.yaw=clamp(from.yaw+dx*.005,-1.23,1.23);
+    goal.pitch=clamp(from.pitch-dy*.004,.10,.95);
+    schedule();
+  });
+  const release=e=>{if(drag?.id===e.pointerId) drag=null};
   box.addEventListener('pointerup',release);
   box.addEventListener('pointercancel',release);
+  box.addEventListener('contextmenu',e=>e.preventDefault());
+  box.addEventListener('keydown',e=>{
+    const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+    if(!dir) return;
+    e.preventDefault(); actions.manual();
+    pan(goal.panX+dir[0]*.05,goal.panY+dir[1]*.05);
+  });
   function zoom(factor) {
-    actions.interrupt();
-    travel=9;goal.zoom=clamp(goal.zoom*factor,.67,2.1);schedule();
+    actions.manual();
+    travel=9;goal.zoom=clamp(goal.zoom*factor,.57,2.4);schedule();
   }
   box.addEventListener('wheel',e=>{
     if(e.ctrlKey) return;
@@ -300,7 +362,11 @@ export function createSky(box,actions) {
   document.addEventListener('visibilitychange',schedule);
   return {
     update(next) {
+      if(model?.beat!==next.beat || (!model?.playing && next.playing)) started=performance.now();
       model=next;
+      const glyph=next.beat?.byte || (next.beat?.id[0]==='R'?String(next.total):'');
+      token.hidden=!glyph;
+      token.textContent=glyph;
       for(const [id,el] of Object.entries(nodes)) {
         const active=next.active.has(id);
         el.classList.toggle('live',active);
@@ -309,7 +375,8 @@ export function createSky(box,actions) {
         el.classList.toggle('pending',next.pending.has(id));
         el.classList.toggle('override',Boolean(next.overrides[id]));
         el.lastElementChild.textContent=next.overrides[id] || labels[id];
-        el.setAttribute('aria-pressed',String(id===next.selected));
+        el.classList.toggle('now',id===next.beat?.id);
+        el.setAttribute('aria-pressed',String(next.pinned && id===next.selected));
         el.setAttribute('aria-label',next.names[id]);
       }
       baseDirty=true;schedule();
@@ -317,14 +384,22 @@ export function createSky(box,actions) {
     motion(on) {motion=on;schedule()},
     zoom,
     reset() {travel=7;goal={...home};schedule()},
-    focus(id,flight=false) {
-      travel=flight?1.52:7;
+    hold() {goal={...view}},
+    follow(id) {
+      // Gentle swings around the whole scene. Only explicit Focus zooms in.
+      const stage='PJLUR'.indexOf(id[0]);
+      travel=1.65;
+      goal={...home,yaw:[-.16,-.075,.045,.18,.23][stage],pitch:.35+.022*stage};
+      schedule();
+    },
+    focus(id) {
+      travel=7;
       const [x,y,z]=space[id] || anchors[id];
       const step='PJLUR'.indexOf(id[0]);
       const near=step<0;
-      goal={x:x*(flight ? .42 : .73),y:near?1.05:y*.72+1.12,z:z*.6,
+      goal={...home,x:x*.73,y:near?1.05:y*.72+1.12,z:z*.6,
         pitch:near ? .76 : .26+.049*step,yaw:clamp(x*.09+(step%2 ? .21 : -.19),-.65,.65),
-        zoom:near?1.57:flight?1.29:1.55};
+        zoom:near?1.57:1.55};
       schedule();
     },
     destroy() {

@@ -445,7 +445,8 @@ function onClick(e) {
   if (b.id === 'next' || b.id === 'prev') { stop(); tick += b.id === 'next' ? 1 : -1; draw(b.id === 'next'); }
 }
 $('#copy').onclick = async () => {
-  const url = new URL(href(state.page === 'explorer' ? {step:String(tick)} : {}),location.href).href;
+  const view = flight ? flight.snapshot() : state.page === 'explorer' ? {step:String(tick)} : {};
+  const url = new URL(href(view),location.href).href;
   try {
     await navigator.clipboard.writeText(url);
     clearTimeout(feedback);
