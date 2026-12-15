@@ -401,12 +401,25 @@ int main(int argc, char** argv) {
     cpu_set_t allowed;
     if (sched_getaffinity(0, sizeof(allowed), &allowed)) throw std::runtime_error("Cannot read the CPU mask.");
     const auto* requested = std::getenv("OMP_NUM_THREADS");
-    const int threads = requested ? std::stoi(requested) : CPU_COUNT(&allowed);
-    setenv("LEV_THREADS", std::to_string(threads).c_str(), 1);
+    const int cpus = CPU_COUNT(&allowed);
+    const int threads = requested ? std::stoi(requested) : cpus;
+    if (threads < 1 || threads > cpus) throw std::invalid_argument("Thread count must fit the CPU mask.");
+    if (setenv("LEV_THREADS", std::to_string(threads).c_str(), 1))
+        throw std::runtime_error("Cannot set LEV_THREADS.");
     isolated([&] {
         if (omp_get_dynamic() || omp_get_max_threads() != threads || threads > omp_get_thread_limit())
             throw std::runtime_error("Supply a fixed OpenMP thread count.");
-        std::cout << "# Threads: " << threads << '\n';
+        int team = 0;
+#pragma omp parallel
+        {
+#pragma omp single
+            team = omp_get_num_threads();
+        }
+        if (team != threads) throw std::runtime_error("OpenMP did not supply the requested team.");
+        std::cout << "# Threads: " << team << "\n# CPUs:";
+        for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu)
+            if (CPU_ISSET(cpu, &allowed)) std::cout << ' ' << cpu;
+        std::cout << '\n';
         boundaries();
     });
 #else

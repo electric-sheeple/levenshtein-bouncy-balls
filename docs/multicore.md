@@ -78,8 +78,9 @@ Without a word list, the driver runs only the boundary checks. The timed entries
 `LEV_ALPAKA_ONLY=1 bench/build.sh multicore` builds only the candidate and its control.
 
 Each entry of each run gets a separate child process so that another entry's waiting workers
-cannot take its cores. The driver uses a fixed OpenMP team size and gives eliancode the same
-thread count. As in the [other races](method.md), each run has 51 timed passes, each preceded
+cannot take its cores. The driver prints the inherited CPU mask and verifies the size of a
+fixed OpenMP team in a separate process. The thread count must fit the mask; eliancode gets
+the same count. As in the [other races](method.md), each run has 51 timed passes, each preceded
 by a warm-up. The timer includes allocation, preparation, scheduling, computation and result
 writes. The driver checks every distance of every pass against the C reference. Report the
 median of three run medians and the control on a quiet machine. Shared development runs
