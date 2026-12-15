@@ -104,6 +104,9 @@ void check_boundaries() {
         check({run(65), run(60), run(2)});
     }
 
+    // A pair of equal-length texts shares the short-pattern masks, not column state.
+    check({"x" + std::string(384, 'a'), std::string(384, 'b') + "x", "ab", "ba", "xa", "bx"});
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
@@ -119,6 +122,14 @@ void check_boundaries() {
         const std::string shared(192 - tail, 'x');
         check({std::string(192 + 2 * tail, 'a') + shared, shared + std::string(192 + tail, 'b')});
     }
+
+    // A short pattern scans a much longer text. Exercise the last 39, 0 and 1
+    // columns after the bounded scan, with the useful matches far from the diagonal.
+    std::string alternating = "a";
+    for (int i = 0; i < 160; ++i) alternating += "ba";
+    for (int tail : {-1, 0, 1})
+        check({alternating, "c" + alternating.substr(1),
+               std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
 
     // Mix six to nine blocks in circular packs. Some second stripes have only one live row.
     // Revisit the same sizes with different masks after a wider batch on a disjoint alphabet.

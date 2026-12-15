@@ -47,6 +47,11 @@ horizontal bits are therefore zero, the required boundary condition for the next
 The negative vertical differences need no masking on the way in. Count the final differences
 only over the rows belonging to each pattern.
 
+On an eight-lane machine those 16 lanes leave just two independent chains of column updates.
+When a tile needs at most two registers and two texts have equal length, advance both texts
+in the same loop. They share the match masks, but not the columns. With narrower SIMD the
+same patterns already occupy more independent registers.
+
 ## Two stripes in one register
 
 With eight 64-bit lanes, a circular group of nine long words gives nine tiles of four pairs.
