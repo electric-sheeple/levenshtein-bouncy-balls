@@ -5,6 +5,55 @@
 [bit update](algorithm.md#the-block-update). It has no thread pool of its own.
 The build selects the alpaka executor. With one worker the same tiles run in sequence.
 
+## Ryzen 9 9950X3D
+
+On the 72-word input, the new entry took **12.2 µs on 16 physical cores**, versus 21.7 µs
+for eliancode and 46.5 µs for the original CPU form with the OpenMP executor. The new entry
+was faster than both at every thread count from 1 to 16, also on the random-letter input.
+These results are for this processor and the placement below, not a claim about other CPUs.
+
+[Run medians](../results/multicore/ryzen-9950x3d) in µs per list, Clang 22.1.2.
+Each numbered file uses CPUs 0 through N−1, one thread per physical core. The table shows
+the median of three run medians on the original words. The control calls the new entry again.
+
+| Threads | New | Control | Original CPU form | eliancode |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 81.76 | 81.78 | 94.01 | 152.62 |
+| 2 | 42.53 | 42.70 | 64.83 | 80.59 |
+| 4 | 23.06 | 22.91 | 45.18 | 42.48 |
+| 8 | 12.63 | 12.62 | 33.91 | 24.12 |
+| 12 | 13.69 | 13.90 | 44.18 | 22.69 |
+| 14 | 11.99 | 11.71 | 44.72 | 23.88 |
+| 16 | 12.21 | 12.09 | 46.47 | 21.68 |
+
+The smallest median was at 14 threads, but its lead over 16 was smaller than its gap to the
+control. A repeat gave 13.18 µs at 14 and 12.07 µs at 16. The fastest eliancode median in
+the original sweep was 20.04 µs at 13 threads.
+
+**Placement matters.** CPUs 0–7 share one L3 cache and 8–15 another. Eight workers on either
+group took 12.63 and 12.67 µs respectively. Four on each group took 17.02 µs with the same
+binary and thread count. This locates a penalty at the level of worker placement; it does
+not isolate the cost of the task counter, output writes or the OpenMP barrier. Even with
+the process restricted to CPUs 0–15, leaving workers unbound gave 38.74 µs at 16 threads
+and 46.21 µs for the control. Use the binding settings in [Reproduce](#reproduce).
+
+### Changes to the algorithm
+
+The `*-steps.tsv` files compare revisions of `multicore.cpp` built with the same flags
+and timed in separate processes by the same driver. These are separate runs from the table
+above. Each row includes the preceding changes.
+
+| Change | Revision | 1 thread | 8 threads | 16 threads |
+| --- | --- | ---: | ---: | ---: |
+| Worker-local tiles, one short pattern per lane | `c9b583f` | 104.46 | 15.41 | 15.87 |
+| Guarded short patterns | `c6c4635` | 101.49 | 15.20 | 15.20 |
+| Interleave two texts for small register counts | `79ea6db` | 93.83 | 14.18 | 16.00 |
+| Pair long scans and alternate the tile order | `020cb58` | 82.48 | 12.67 | 12.38 |
+
+Interleaving helped at one and eight threads but not at sixteen. The final change helped
+at all three counts. It changes both lane assignment and scheduling; the table does not
+attribute the gain to one of them alone.
+
 ## Where the parallel work starts
 
 The host reads the lengths, separates the uniform words, sorts the others by decreasing length
