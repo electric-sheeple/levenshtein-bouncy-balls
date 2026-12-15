@@ -2,7 +2,10 @@
 
 [Open the interactive map](https://electric-sheeple.github.io/levenshtein-bouncy-balls/).
 Select a route or a hardware component, then step through the example. The decision IDs below
-also work in the site's decision index.
+also work in the site's decision index. This page records the original four routes.
+The [fifth route, MyersPacked](https://electric-sheeple.github.io/levenshtein-bouncy-balls/#explorer?route=mp),
+uses a validated plan; the [new comparison](../results/myers-packed/) measures all five
+with changed and identical warm-up lists.
 
 The [72 benchmark words](method.md#inputs) give us two kinds of parallel work. **Pairs are independent.** Within a pair,
 every cell needs the scores to its left, above and diagonally above-left. We can advance
@@ -169,4 +172,5 @@ external services are needed. GitHub Pages publishes the selected branch’s `/d
 Run `python3 bench/map_data.py` after changing the checked-in measurements.
 `python3 bench/map_data.py --check` verifies the published JSON. Keep the source revision
 and line links in [the viewer](map/app.js) and [decision index](map/choices.js) in sync with
-the data. [MyersPacked](map/notes.js) is a separate, attributed report, not a row in the matched dataset.
+the data. The [MyersPacked mappings](map/packed.js) describe the pinned PR source. Its
+[author's report](map/notes.js) stays separate from our matched timings in both warm-up modes.

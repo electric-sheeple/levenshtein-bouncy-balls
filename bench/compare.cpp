@@ -179,12 +179,12 @@ static_assert([] {
 }());
 
 /// Each trial calls every candidate once, with a checked warm-up immediately before the timed pass.
-void trials(Input& input, std::string_view label, int run, std::span<Candidate> candidates) {
+void trials(Input& input, Input& warmup, std::string_view label, int run, std::span<Candidate> candidates) {
     for (Size i = 0; i < candidates.front().times.size(); ++i) {
         for (Size j = 0; j < candidates.size(); ++j) {
             auto& entry = candidates[candidate_index(candidates.size(), i, j)];
             const auto function = entry.select();
-            input.run(function);
+            warmup.run(function);
             entry.times[i] = input.run(function).count();
         }
     }
@@ -211,14 +211,15 @@ void isolated(auto work) {
 }
 #endif
 
-void measure(Input& input, std::string_view label, std::vector<Candidate> candidates) {
+void measure(Input& input, std::string_view label, std::vector<Candidate> candidates, Input* alternate = nullptr) {
+    Input& warmup = alternate ? *alternate : input;
 #ifdef RACE_MULTICORE
     for (int run = 1; run <= 3; ++run) {
         for (Size j = 0; j < candidates.size(); ++j) {
             auto& entry = candidates[candidate_index(candidates.size(), run - 1, j)];
             isolated([&] {
                 input.run(entry.select());
-                trials(input, label, run, {&entry, 1});
+                trials(input, warmup, label, run, {&entry, 1});
             });
         }
     }
@@ -231,7 +232,7 @@ void measure(Input& input, std::string_view label, std::vector<Candidate> candid
         for (auto& entry : candidates) input.run(entry.select());
     } while (Clock::now() - start < std::chrono::milliseconds(1250));
 #endif
-    for (int run = 1; run <= 3; ++run) trials(input, label, run, candidates);
+    for (int run = 1; run <= 3; ++run) trials(input, warmup, label, run, candidates);
 #endif
 }
 
@@ -260,7 +261,18 @@ void compare(std::string_view label, Words& words) {
         throw std::invalid_argument("Supply at most 72 nonempty ASCII words of at most 768 bytes.");
 #endif
 #ifdef LEV_EXPERIMENTS
-    measure(input, label, experiments);
+    // Keep the timed list unchanged, but invalidate plans keyed by its contents.
+    // Reversing both strings preserves distance, lengths, alphabets and pair order.
+    if (const char* value = std::getenv("LEV_REVERSE_WARMUP"); value && std::string_view(value) == "1") {
+        Words reversed = words;
+        for (auto& word : reversed) std::ranges::reverse(word);
+        if (reversed == words) throw std::invalid_argument("Reversing the words did not change the warm-up list.");
+        Input alternate{reversed};
+        std::cout << "# Warm-up: reversed bytes in each word (timed list unchanged)\n";
+        measure(input, label, experiments, &alternate);
+    } else {
+        measure(input, label, experiments);
+    }
 #else
     measure(input, label, {
 #ifdef WITH_A2_WIDTH
