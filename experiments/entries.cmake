@@ -5,6 +5,7 @@ set(lev_patterns       experiments/forms/patterns_across_lanes.cpp)
 set(lev_multicore      experiments/multicore.cpp)
 set(lev_route-a1       experiments/route_a1.cpp)
 set(lev_route-a2       experiments/route_a2.cpp)
+set(lev_route-c        experiments/route_c.cpp)
 set(lev_bddicken-rules experiments/bddicken-rules/two_rows.cpp)
 
 # The runtime experiment provides several algorithms through one dispatcher.

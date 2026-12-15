@@ -409,6 +409,10 @@ void boundaries() {
         check({"ab", "ba", "abc", std::string(n, 'x'), "x" + std::string(n - 2, 'b') + "y"});
     check({"", "abc"});
     check({"abc", "xyz"});
+    // Cross a 16-bit score boundary without allocating a large square matrix.
+    std::string tall(65537, '\xff');
+    tall[32768] = 'a';
+    check({"ab", tall, "a\xff", "ba", "", "aa"});
     check({"", "", "a", "aaaa", "a", "ba", "ab", "abc", "\x80\xff", "\xff\xff"});
     const std::string shared(129, 'q');
     check({shared, shared + "ab", "aba" + shared, shared + "c" + shared, shared + "d" + shared});
