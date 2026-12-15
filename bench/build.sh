@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Build the driver of one race into build/<race>/compare. Each build starts from an empty directory.
 #
-# Usage: bench/build.sh cpu|gpu [CMake options for levenshtein.cpp, for example -DLEV_WARPS_PER_BLOCK=4]
+# Usage: bench/build.sh cpu|multicore|gpu [CMake options, for example -DLEV_SOURCE=multicore.cpp]
 #
-# Requirements of both races:
+# Requirements of all races:
 #   - Clang 22 as clang-22 and clang++-22, with libstdc++ 15.
 #   - CMake 3.25 or later, objcopy and the hwloc development files.
 #   - The sources of bench/fetch.sh in third_party/, or in the directory that LEV_THIRD_PARTY names.
 # Requirements of the CPU race:
 #   - rustc 1.97 or later. RUSTC names the compiler. The default is rustc-1.97.
+# Requirements of the multicore race:
+#   - OpenMP. Set LEV_ALPAKA_ONLY=1 to build just the candidate and its control.
+# Requirements of both CPU races:
 #   - On x86-64, Python 3 for the eliancode kernels.
 # Requirements of the GPU race:
 #   - CUDA_HOME names the CUDA toolkit. CUDA_ARCH names the GPU target, for example sm_121.
@@ -20,10 +23,10 @@
 #   - The StringZilla warp adapter needs sm_80 or later. Its lane sum uses the redux instruction.
 set -euo pipefail
 
-race=${1:?Supply the race: cpu or gpu.}
+race=${1:?Supply the race: cpu, multicore or gpu.}
 shift
-if [[ $race != cpu && $race != gpu ]]; then
-    echo "Unknown race: $race. Supply cpu or gpu." >&2
+if [[ $race != cpu && $race != multicore && $race != gpu ]]; then
+    echo "Unknown race: $race. Supply cpu, multicore or gpu." >&2
     exit 1
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,18 +47,23 @@ objects=()
 driver=("$bench/compare.cpp")
 toolchain="Clang $(clang++-22 -dumpversion)"
 
-# Build the static library of levenshtein.cpp through its CMake file. The CMake options select the backend.
+# The CMake options select the source and backend of each library.
 library() {
-    local cc=$1 cxx=$2
-    shift 2
-    if ! { CC=$cc CXX=$cxx cmake -S "$root" -B "$out/levenshtein" -DCMAKE_BUILD_TYPE=Release \
+    local name=$1 cc=$2 cxx=$3
+    shift 3
+    if ! { CC=$cc CXX=$cxx cmake -S "$root" -B "$out/$name" -DCMAKE_BUILD_TYPE=Release \
                -DLEV_ALPAKA="$PWD/alpaka" "$@" &&
-           cmake --build "$out/levenshtein" --target levenshtein; } > "$out/levenshtein.log" 2>&1; then
-        tail -n 40 "$out/levenshtein.log" >&2
-        echo "The build of levenshtein.cpp failed. The log is $out/levenshtein.log." >&2
+           cmake --build "$out/$name" --target levenshtein; } > "$out/$name.log" 2>&1; then
+        tail -n 40 "$out/$name.log" >&2
+        echo "The build of $name failed. The log is $out/$name.log." >&2
         exit 1
     fi
-    objects+=("$out/levenshtein/liblevenshtein.a" -lhwloc)
+    local archive=$out/$name/liblevenshtein.a
+    if [[ $name != levenshtein ]]; then
+        objcopy --redefine-sym distances="${name}_list" "$archive" "$out/$name.a"
+        archive=$out/$name.a
+    fi
+    objects+=("$archive" -lhwloc)
 }
 
 # The predefined macros of the native target decide the x86 entries.
@@ -64,9 +72,32 @@ has() {
     grep -q "^#define $1 1$" <<< "$native"
 }
 
+eliancode() {
+    if has __x86_64__ && has __AVX2__; then
+        python3 eliancode/src/gen_cpu_kernels.py > "$out/eliancode_kernels.S"
+        clang-22 -c "$out/eliancode_kernels.S" -o "$out/eliancode_kernels.o"
+        clang++-22 "${flags[@]}" -DSHORTCUTS=1 -Ddistances=eliancode_list -c eliancode/src/lev_cpu.cpp \
+            -o "$out/eliancode.o"
+        objects+=("$out"/{eliancode.o,eliancode_kernels.o})
+        driver+=(-DWITH_ELIANCODE)
+    else
+        echo "The $race race leaves out eliancode. It needs x86-64 with AVX2."
+    fi
+}
+
+multicore() {
+    library levenshtein clang-22 clang++-22 -DLEV_SOURCE=multicore.cpp "$@" -Dalpaka_DEP_OMP=ON
+    objects+=(-fopenmp -pthread)
+    if [[ ${LEV_ALPAKA_ONLY:-0} != 1 ]]; then
+        library patterns clang-22 clang++-22 "$@" -DLEV_SOURCE=forms/patterns_across_lanes.cpp -Dalpaka_DEP_OMP=ON
+        driver+=(-DWITH_PATTERNS)
+        eliancode
+    fi
+}
+
 cpu() {
     # The serial executor gives the alpaka entry one thread.
-    library clang-22 clang++-22 -Dalpaka_DEP_OMP=OFF "$@"
+    library levenshtein clang-22 clang++-22 -Dalpaka_DEP_OMP=OFF "$@"
     local rustc=${RUSTC:-rustc-1.97}
     local rust=("$rustc" --edition=2021 -C target-cpu=native -C opt-level=3 -C codegen-units=1)
     toolchain+=", rustc $("$rustc" --version | cut -d ' ' -f 2)"
@@ -88,16 +119,7 @@ cpu() {
         -isystem StringZilla/c -isystem StringZilla/include -c "$bench/cpu_adapters.cpp" -o "$out/cpu_adapters.o"
     objects+=("$out"/{bitemyapp.a,can1357.o,libnekrolm.a,edlib.o,cpu_adapters.o})
 
-    if has __x86_64__ && has __AVX2__; then
-        python3 eliancode/src/gen_cpu_kernels.py > "$out/eliancode_kernels.S"
-        clang-22 -c "$out/eliancode_kernels.S" -o "$out/eliancode_kernels.o"
-        clang++-22 "${flags[@]}" -DSHORTCUTS=1 -Ddistances=eliancode_list -c eliancode/src/lev_cpu.cpp \
-            -o "$out/eliancode.o"
-        objects+=("$out"/{eliancode.o,eliancode_kernels.o})
-        driver+=(-DWITH_ELIANCODE)
-    else
-        echo "The CPU race leaves out eliancode. It needs x86-64 with AVX2."
-    fi
+    eliancode
     if has __x86_64__ && has __AVX512F__ && has __AVX512VL__; then
         clang-22 -O3 -march=native -c juliascript.ll -o "$out/juliascript.o"
         objcopy --redefine-sym levenshtein=juliascript_pair "$out/juliascript.o"
@@ -115,7 +137,7 @@ gpu() {
     local arch=${CUDA_ARCH:?Set CUDA_ARCH to the GPU target, for example sm_121.}
     local sm=${arch//[!0-9]/}
     # NVCC builds the library with the CUDA backend alone, because the library uses the first enabled backend.
-    library gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF \
+    library levenshtein gcc-15 g++-15 -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF -Dalpaka_HOST_NumaCpu=OFF \
         -DCMAKE_CUDA_COMPILER="$cuda/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 -DCMAKE_CUDA_ARCHITECTURES="$sm" "$@"
     local nvcc=("$cuda/bin/nvcc" -std=c++20 -O3 -DNDEBUG -ccbin g++-15 -arch="$arch" -I"$PWD/languages/levenshtein/c")
     toolchain+=", NVCC $("$cuda/bin/nvcc" --version | sed -n 's/.*, V\([0-9.]*\)$/\1/p')"

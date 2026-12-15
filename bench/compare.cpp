@@ -1,10 +1,11 @@
 /**
  * The driver of one race. It checks and times one list call of each entry on the same word list.
  *
- * Build: bench/build.sh cpu or bench/build.sh gpu. RACE_CPU or RACE_GPU selects the entries.
+ * Build: bench/build.sh cpu|multicore|gpu. The race selects the entries.
  * Usage: compare [word list]. Without a word list, the program runs the boundary checks only.
+ * Multicore: OMP_NUM_THREADS=8 taskset -c 0-7 build/multicore/compare <word list>
  *
- * The entry `alpaka` is the function `distances` of levenshtein.cpp. The entry `alpaka-control` times the same function
+ * The entry `alpaka` is the function `distances` of the selected source. The entry `alpaka-control` times that function
  * a second time. The difference between the two shows the noise of the measurement.
  * Each timed pass follows a warm-up pass of the same function. The driver checks the result of every pass in input
  * order against the C reference of bddicken/languages. The timer excludes file input, the check and the release of
@@ -30,16 +31,26 @@
 
 #include "list.hpp"
 
+#ifdef RACE_MULTICORE
+#include <omp.h>
+#include <sched.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 extern "C" {
 int levenshtein_distance(const char*, const char*); // The two-row Wagner–Fischer function of the C reference.
+#ifdef WITH_PATTERNS
+decltype(distances) patterns_list;
+#endif
+#ifdef WITH_ELIANCODE
+decltype(distances) eliancode_list;
+#endif
 }
 
 #ifdef RACE_CPU
 extern "C" {
 decltype(distances) bitemyapp_list, can1357_list;
-#ifdef WITH_ELIANCODE
-decltype(distances) eliancode_list;
-#endif
 std::uint64_t nekrolm_pair(const char*, std::size_t, const char*, std::size_t);
 #ifdef WITH_JULIASCRIPT
 std::uint64_t juliascript_pair(const char*, std::size_t, const char*, std::size_t);
@@ -137,24 +148,53 @@ static_assert([] {
     return true;
 }());
 
-/// Check each candidate once. Then time three runs of 51 trials. Each trial calls every candidate once.
-/// Each timed pass follows a warm-up pass of the same function. Print the median of each run.
-void measure(Input& input, std::string_view label, std::vector<Candidate> candidates) {
-    for (auto& entry : candidates) input.run(entry.function);
-    for (int run = 1; run <= 3; ++run) {
-        for (Size i = 0; i < candidates.front().times.size(); ++i) {
-            for (Size j = 0; j < candidates.size(); ++j) {
-                auto& entry = candidates[candidate_index(candidates.size(), i, j)];
-                input.run(entry.function);
-                entry.times[i] = input.run(entry.function).count();
-            }
-        }
-        for (auto& entry : candidates) {
-            std::ranges::sort(entry.times);
-            std::cout << label << '\t' << run << '\t' << entry.name << '\t'
-                      << entry.times[entry.times.size() / 2] << '\n';
+/// Each trial calls every candidate once, with a checked warm-up immediately before the timed pass.
+void trials(Input& input, std::string_view label, int run, std::span<Candidate> candidates) {
+    for (Size i = 0; i < candidates.front().times.size(); ++i) {
+        for (Size j = 0; j < candidates.size(); ++j) {
+            auto& entry = candidates[candidate_index(candidates.size(), i, j)];
+            input.run(entry.function);
+            entry.times[i] = input.run(entry.function).count();
         }
     }
+    for (auto& entry : candidates) {
+        std::ranges::sort(entry.times);
+        std::cout << label << '\t' << run << '\t' << entry.name << '\t'
+                  << entry.times[entry.times.size() / 2] << '\n';
+    }
+}
+
+#ifdef RACE_MULTICORE
+/// An idle thread pool can still occupy the cores. Only the child ever starts workers, even for the checks.
+void isolated(auto work) {
+    std::cout.flush();
+    const auto child = fork();
+    if (child == 0) {
+        work();
+        std::cout.flush();
+        std::_Exit(0);
+    }
+    int status;
+    if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status))
+        throw std::runtime_error("Multicore child failed.");
+}
+#endif
+
+void measure(Input& input, std::string_view label, std::vector<Candidate> candidates) {
+#ifdef RACE_MULTICORE
+    for (int run = 1; run <= 3; ++run) {
+        for (Size j = 0; j < candidates.size(); ++j) {
+            auto& entry = candidates[candidate_index(candidates.size(), run - 1, j)];
+            isolated([&] {
+                input.run(entry.function);
+                trials(input, label, run, {&entry, 1});
+            });
+        }
+    }
+#else
+    for (auto& entry : candidates) input.run(entry.function);
+    for (int run = 1; run <= 3; ++run) trials(input, label, run, candidates);
+#endif
 }
 
 #ifdef RACE_CPU
@@ -183,11 +223,16 @@ void compare(std::string_view label, Words& words) {
 #endif
     measure(input, label, {
         {"alpaka", distances}, {"alpaka-control", distances},
+#ifdef WITH_PATTERNS
+        {"patterns", patterns_list},
+#endif
 #ifdef RACE_CPU
         {"bitemyapp", bitemyapp_list},
+#endif
 #ifdef WITH_ELIANCODE
         {"eliancode", eliancode_list},
 #endif
+#ifdef RACE_CPU
         {"can1357", can1357_list},
 #ifdef WITH_JULIASCRIPT
         {"juliascript", all_pairs<juliascript_pair>},
@@ -350,7 +395,36 @@ int main(int argc, char** argv) {
     packed::lev_gpu_init(1);
 #endif
     if (argc > 2) throw std::invalid_argument("Supply one word list.");
+#ifdef RACE_MULTICORE
+    // Do not initialize OpenMP in the parent or in eliancode. OMP_PROC_BIND can pin the calling thread
+    // to one core, and all threads of eliancode would inherit that binding.
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed)) throw std::runtime_error("Cannot read the CPU mask.");
+    const auto* requested = std::getenv("OMP_NUM_THREADS");
+    const int cpus = CPU_COUNT(&allowed);
+    const int threads = requested ? std::stoi(requested) : cpus;
+    if (threads < 1 || threads > cpus) throw std::invalid_argument("Thread count must fit the CPU mask.");
+    if (setenv("LEV_THREADS", std::to_string(threads).c_str(), 1))
+        throw std::runtime_error("Cannot set LEV_THREADS.");
+    isolated([&] {
+        if (omp_get_dynamic() || omp_get_max_threads() != threads || threads > omp_get_thread_limit())
+            throw std::runtime_error("Supply a fixed OpenMP thread count.");
+        int team = 0;
+#pragma omp parallel
+        {
+#pragma omp single
+            team = omp_get_num_threads();
+        }
+        if (team != threads) throw std::runtime_error("OpenMP did not supply the requested team.");
+        std::cout << "# Threads: " << team << "\n# CPUs:";
+        for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu)
+            if (CPU_ISSET(cpu, &allowed)) std::cout << ' ' << cpu;
+        std::cout << '\n';
+        boundaries();
+    });
+#else
     boundaries();
+#endif
     std::cout << "# Boundary checks passed." << std::endl;
     if (argc == 1) return 0;
 

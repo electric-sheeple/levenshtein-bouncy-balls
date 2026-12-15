@@ -72,6 +72,8 @@ Without `-Dalpaka_DEP_OMP=OFF`, the CPU build uses the OpenMP executor of alpaka
 
 ## Run the races
 
+For the separate multicore CPU experiment, see [multicore.md](multicore.md#reproduce).
+
 ```bash
 words=third_party/languages/levenshtein/levenshtein-words.txt
 bench/build.sh cpu

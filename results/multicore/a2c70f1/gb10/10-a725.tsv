@@ -1,0 +1,25 @@
+# Threads: 10
+# CPUs: 0 1 2 3 4 10 11 12 13 14
+# Boundary checks passed.
+# Toolchain: Clang 22.1.8
+input	run	implementation	median_us
+# words: 72 words, sum 554324
+words	1	alpaka	88.288
+words	1	patterns	153.008
+words	1	alpaka-control	88.48
+words	2	alpaka-control	88.432
+words	2	alpaka	88.448
+words	2	patterns	152.848
+words	3	patterns	152.175
+words	3	alpaka-control	88.544
+words	3	alpaka	88.304
+# letters: 72 words, sum 544808
+letters	1	alpaka	113.376
+letters	1	patterns	170.591
+letters	1	alpaka-control	113.312
+letters	2	alpaka-control	113.312
+letters	2	alpaka	113.296
+letters	2	patterns	170.416
+letters	3	patterns	170.832
+letters	3	alpaka-control	113.423
+letters	3	alpaka	113.167

@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The C interface of bddicken/languages, as levenshtein.cpp defines it.
@@ -95,6 +96,18 @@ void check_boundaries() {
     words.push_back(duplicate);
     check(words);
 
+    // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
+    // Send long carries through the first and change the matches on either side of the guards.
+    for (char c : {'b', static_cast<char>(255)}) {
+        const auto run = [c](int n) { return std::string(n - 1, 'a') + c; };
+        check({run(96), run(60), run(2), run(31), run(31), run(29), run(20), run(11), run(3), run(64)});
+        check({run(67), run(29), run(20), run(11)});
+        check({run(65), run(60), run(2)});
+    }
+
+    // A pair of equal-length texts shares the short-pattern masks, not column state.
+    check({"x" + std::string(384, 'a'), std::string(384, 'b') + "x", "ab", "ba", "xa", "bx"});
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
@@ -103,6 +116,61 @@ void check_boundaries() {
         while (word.size() < length) word.push_back(static_cast<char>('a' + random() % 3));
     }
     check(words);
+
+    // The end of the text matches all but a few rows of the first 192-row stripe.
+    // Draining a staggered scan must not turn these last deletions into substitutions.
+    for (int tail : {1, 2, 3, 4}) {
+        const std::string shared(192 - tail, 'x');
+        check({std::string(192 + 2 * tail, 'a') + shared, shared + std::string(192 + tail, 'b')});
+    }
+
+    // End just before, at and after a section boundary, with the useful
+    // matches far from the diagonal.
+    std::string alternating = "a";
+    for (int i = 0; i < 160; ++i) alternating += "ba";
+    for (int tail : {-1, 0, 1})
+        check({alternating, "c" + alternating.substr(1),
+               std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
+
+    // Two circular owners share the masks for their overlapping pattern ranges.
+    // Include a wraparound, an unpaired owner, unused lanes and the last partial section.
+    for (const auto& [count, length] : {std::pair{9, 337}, {5, 383}, {3, 1024}}) {
+        Words group(count, std::string(length, ' '));
+        for (auto& word : group)
+            for (char& byte : word) byte = static_cast<char>(1 + random() % (count == 5 ? 255 : 3));
+        group.back() = group.front();
+        group[1] = group.front();
+        std::rotate(group[1].begin(), group[1].begin() + length / 2, group[1].end());
+        check(group);
+    }
+
+    // A circular pack wraps, then a rectangle reads a prefix of the same masks.
+    // Change the pattern alphabet between calls. The text range ends at byte 255
+    // and is alternately disjoint from and overlapping the pattern range.
+    for (int base : {1, 253, 1}) {
+        Words group;
+        for (int i = 0; i < 9; ++i) {
+            auto& word = group.emplace_back(383 + i % 2, ' ');
+            for (char& byte : word) byte = static_cast<char>(base + random() % 3);
+        }
+        for (int length : {65, 80, 97}) {
+            auto& word = group.emplace_back(length, static_cast<char>(255));
+            word.front() = static_cast<char>(200);
+        }
+        check(group);
+    }
+
+    // Mix six to nine blocks in circular packs. Some second stripes have only one live row.
+    // Revisit the same sizes with different masks after a wider batch on a disjoint alphabet.
+    for (int count : {5, 10, 5}) {
+        const int first = count == 5 ? 253 : 1;
+        Words batch{"", std::string(323, static_cast<char>(first + 2))};
+        for (int i = 0; i < count; ++i) {
+            auto& word = batch.emplace_back(321 + 64 * (i % 4), ' ');
+            for (char& byte : word) byte = static_cast<char>(first + random() % 3);
+        }
+        check(batch);
+    }
 }
 
 void verify(const Words& words) {
