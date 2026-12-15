@@ -37,7 +37,7 @@ def load(results):
         raise ValueError(f"results/machines.tsv does not describe {', '.join(sorted(unknown))}.")
     loaded = []
     for machine in described:
-        if machine.file in files:
+        if (results / f"{machine.file}.tsv").is_file():
             toolchain, runs = read_times(results / f"{machine.file}.tsv", RACES[machine.race])
             loaded.append((machine, toolchain, runs, medians(runs)))
     return loaded
@@ -54,7 +54,7 @@ def results_page(loaded):
         "A dash marks an entry that the build of the machine leaves out.",
         "Bold marks the smallest time in a column. The control does not count.",
         "",
-        "- CPU race and GPU race: times in µs. [method.md](method.md) gives the conditions.",
+        "- CPU and GPU races: times in µs. See [method.md](method.md) and [multicore.md](multicore.md).",
         "  Each time is the median of three run medians. A run has 51 timed passes of each entry.",
         "  The entry `alpaka control` times the alpaka function a second time.",
         "- Two-row race: times in ms. [two_rows.md](two_rows.md) gives the conditions.",

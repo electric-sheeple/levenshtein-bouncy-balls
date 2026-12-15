@@ -2,6 +2,8 @@
 
 ![The CPU race: one thread](media/cpu-race.gif)
 
+![The multicore CPU race: 16 threads on 16 physical cores](media/multicore-race.gif)
+
 ![The GPU race: one GPU](media/gpu-race.gif)
 
 ![The two-row race: the rules of bddicken/languages, one thread](media/rows-race.gif)
@@ -14,8 +16,9 @@
 - [`forms/`](forms) holds each placement alone. The GPU placement runs on a CPU, 14 to 32 times slower than the CPU placement. The CPU placement does not run on a GPU. [forms.md](docs/forms.md) has the times.
 - The two placements follow two other entries: can1357 on a CPU (329 lines) and SandSnip3r on a GPU (773 lines). [algorithm.md](docs/algorithm.md#sources-of-the-design) states what the program takes and what it adds.
 - CPU race: each entry runs on one thread of one core.
+- Multicore CPU race: one thread per physical core. The animation shows 16 cores. [multicore.md](docs/multicore.md) covers the other worker counts.
 - GPU race: each entry runs on one GPU with one host thread.
-- Timer of these two races: from the call to the return of a new result. It includes all preparation, transfers, kernels and synchronization.
+- Timer of these three races: from the call to the return of a new result. It includes all preparation, transfers, kernels and synchronization.
 - The timer excludes file input, the check of the distances and the release of the result.
 - Time: µs for one list, the median of three run medians. A run has 51 timed passes. Each timed pass follows a warm-up pass.
 - Check: each distance of each pass is equal to the distance of the C reference of the benchmark.
@@ -30,6 +33,7 @@
 | CPU race, 1 thread | Ryzen 9 9950X3D | 93.8 µs | bitemyapp, 111.7 µs |
 | CPU race, 1 thread | Core i9-10980XE | 223.5 µs | eliancode, 238.7 µs |
 | CPU race, 1 thread | Cortex-X925 | 259.6 µs | can1357, 574.3 µs |
+| Multicore CPU race, 16 threads | Ryzen 9 9950X3D | 11.7 µs | eliancode, 21.6 µs |
 | GPU race, 1 GPU | GB10 | 44.4 µs | SandSnip3r, 49.2 µs |
 | GPU race, 1 GPU | TITAN RTX | 65.6 µs | SandSnip3r, 66.5 µs |
 | GPU race, 1 GPU | RTX 2000E Ada | 68.2 µs | SandSnip3r, 79.8 µs |
@@ -38,6 +42,7 @@
 | Two-row race, 1 thread | Cortex-X925 | 23.3 ms | C, `-march=native`, 30.0 ms |
 
 - CPU race animation: `results/cpu-ryzen-9950x3d.tsv`. AMD Ryzen 9 9950X3D, one core.
+- Multicore CPU race animation: `results/multicore/a2c70f1/ryzen-9950x3d/16.tsv`. AMD Ryzen 9 9950X3D, 16 physical cores.
 - GPU race animation: `results/gpu-gb10.tsv`. NVIDIA GB10 GPU, host thread on one Cortex-A725 core of the GB10.
 - Two-row race animation: `results/rows-ryzen-9950x3d.tsv`. AMD Ryzen 9 9950X3D, one core.
 <!-- The lines of bench/tables.py end here. -->

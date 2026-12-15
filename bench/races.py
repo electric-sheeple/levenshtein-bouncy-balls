@@ -3,7 +3,7 @@
 
 Usage: bench/races.py <result>..., for example: bench/races.py cpu-cortex-x925 gpu-gb10 rows-cortex-x925
 A result is the name of a file in results/ without the suffix .tsv. results/machines.tsv describes its machine.
-The prefix of the name selects the race: cpu, gpu or rows.
+The prefix of the name selects the race: cpu, multicore, gpu or rows.
 Requirements: Python 3, Pycairo, FFmpeg with libx264, and the marks and fonts of bench/icons.sh in build/icons.
 """
 

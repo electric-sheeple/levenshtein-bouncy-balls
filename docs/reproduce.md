@@ -104,7 +104,7 @@ two_rows/race.sh 19 > results/rows-cortex-x925.tsv
 ## Write the tables and the animations
 
 ```bash
-bench/render.sh cpu-cortex-x925 gpu-gb10 rows-cortex-x925
+bench/render.sh cpu-ryzen-9950x3d multicore/a2c70f1/ryzen-9950x3d/16 gpu-gb10 rows-ryzen-9950x3d
 ```
 
 The arguments name the result files of the animations. The prefix of a name selects the race.

@@ -1,4 +1,4 @@
-"""The entries of the three races and the machines of the result files.
+"""The entries of the races and the machines of the result files.
 
 bench/races.py and bench/tables.py read the entries from here. results/machines.tsv describes the machines.
 """
@@ -67,6 +67,11 @@ RACES = {
         Entry("edlib", "Edlib", "cplusplus", "5962DB",
               f"{GITHUB}/Martinsos/edlib/tree/ec2310eda1841ab48c14cd3d866778a4f5eb1491"),
     )),
+    "multicore": Race("Multicore CPU race", "16 threads", 20000, (
+        ALPAKA._replace(source="../multicore.cpp"), CONTROL._replace(source="../multicore.cpp"),
+        Entry("eliancode", "eliancode", "ASM", "E6007D", f"{ELIANCODE}/lev_cpu.cpp"),
+        Entry("patterns", "alpaka patterns", "alpaka", "0073C4", "../forms/patterns_across_lanes.cpp"),
+    )),
     "gpu": Race("GPU race", "1 GPU", 4000, (
         ALPAKA, CONTROL,
         Entry("sandsnip3r", "SandSnip3r", "GPU", "036ECB",
@@ -114,7 +119,7 @@ class Machine(NamedTuple):
 
     @property
     def race(self):
-        return self.file.split("-", 1)[0]
+        return self.file.split("/", 1)[0].split("-", 1)[0]
 
 
 def machines(results):
