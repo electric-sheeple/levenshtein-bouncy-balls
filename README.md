@@ -1,6 +1,6 @@
 # levenshtein-bouncy-balls
 
-[**Explore the interactive algorithm map**](https://electric-sheeple.github.io/levenshtein-bouncy-balls/) · Step through the lanes, select a CPU or GPU, and trace the timings back to the measurements.
+[**Explore the algorithm map**](https://electric-sheeple.github.io/levenshtein-bouncy-balls/) · [**Fly through the algorithm**](https://electric-sheeple.github.io/levenshtein-bouncy-balls/#flight) · Switch decisions, follow the work down to the chip, and trace timings back to the measurements.
 
 ![The CPU race: one thread](media/cpu-race.gif)
 

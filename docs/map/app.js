@@ -2,6 +2,7 @@ import { choices } from './choices.js';
 import { packed } from './packed.js';
 import { scene, hardware, partName } from './diagram.js';
 import { method, related, packedSource } from './notes.js';
+import { createFlight } from './flight.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main');
@@ -23,8 +24,8 @@ for (const [device, [name, ...counts]] of Object.entries(devices)) {
 }
 const targetTitle = t => t.label + (t.gpu ? ' · CUDA' : ' · ' + t.count + (t.count === 1 ? ' worker' : ' workers'));
 const scopes = {probe: 'Controlled comparison', bundle: 'Combined changes', work: 'Work count or dependency'};
-const nav = ['explorer', 'decisions', 'benchmarks', 'related', 'method'];
-const titles = ['Levenshtein, lane by lane', 'Decision index', 'Benchmarks', 'MyersPacked', 'How to read the map'];
+const nav = ['explorer', 'flight', 'decisions', 'benchmarks', 'related', 'method'];
+const titles = ['Levenshtein, lane by lane', 'Algorithm flight', 'Decision index', 'Benchmarks', 'MyersPacked', 'How to read the map'];
 const choiceById = Object.fromEntries(choices.map(c => [c.id, c]));
 const fmt = n => n.toFixed(2);
 const tag = id => `<span class="code route-${id}">${id.toUpperCase()}</span>`;
@@ -52,7 +53,7 @@ const icons = {
   flag: '<path d="M5 21V4C10 1 14 7 20 4v10c-6 3-10-3-15 0"/>'
 };
 const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[id]}</svg>`;
-let data, state, current, tick, timer, feedback;
+let data, state, current, tick, timer, feedback, flight;
 const findChoice = (id, route, target) => {
   const match = c => applicable(c,route,target.gpu);
   if (Object.hasOwn(choiceById,id) && match(choiceById[id])) return id;
@@ -70,10 +71,12 @@ function readState() {
   const route = Object.hasOwn(routes,r) && supportsRoute(r, target.gpu) ? r : target.gpu ? 'a2' : 'b';
   return {page: nav.includes(section) ? section : nav[0], target: target.id, route,
     choice: findChoice(p.get('choice'), route, target), mode: p.get('mode')==='repeat' ? 'repeat' : 'changed', input: p.get('input') === 'letters' ? 'letters' : 'words',
-    layout: p.get('layout')==='1'?'1':'', relative: p.get('relative') === '1' ? '1' : '', probe: p.get('probe') || '', step: p.get('step') || ''};
+    layout: p.get('layout')==='1'?'1':'', relative: p.get('relative') === '1' ? '1' : '', probe: p.get('probe') || '', step: p.get('step') || '',
+    trial: section === 'flight' && /^[0-3]$/.test(p.get('trial')) ? p.get('trial') : ''};
 }
 function href(change) {
   const {page, ...params} = {...state, ...change};
+  if (page !== 'flight') delete params.trial;
   return '#' + page + '?' + new URLSearchParams(Object.entries(params).filter(([,v]) => v !== ''));
 }
 function go(change, scroll = false) {
@@ -376,6 +379,18 @@ function render() {
     if (page === state.page) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   });
+  document.body.classList.toggle('flying', state.page === 'flight');
+  if (state.page === 'flight') {
+    flight ??= createFlight(main, {data, targets, routes, stages, applicable, forRoute, findChoice,
+      source, href, icon, navigate(change, replace) {
+        history[replace ? 'replaceState' : 'pushState'](null, '', href({probe:'',step:'',layout:'',trial:'',...change}));
+        render();
+      }});
+    flight.update(state);
+    return;
+  }
+  flight?.destroy();
+  flight = null;
   const pages = {explorer:()=>explorer(t), decisions, benchmarks,
     related:()=>related(id=>choiceLink(choiceById[id],'mp')), method:()=>method(source)};
   main.innerHTML = pages[state.page]();

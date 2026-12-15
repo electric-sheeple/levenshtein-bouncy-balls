@@ -128,6 +128,7 @@ def comparisons():
             add("L4", "a2", t, ("four-lanes", "4 lanes"), (base, "8 lanes"))
             add("U2", "a2", t, ("32-bit", "32-bit blocks"), (base, "64-bit blocks"))
 
+    native = []
     for t in trials("results/route-a2/width.tsv"):
         if t.build == "native":
             lookup = t.target.startswith("gb10")
@@ -136,12 +137,19 @@ def comparisons():
                 note="Native, per-lane lookups." if lookup else "Native, delayed masks.")
             add("U5", "a2", t, ("lookup2_us", "Per-lane lookup"), ("delay2_us", "Delayed masks"),
                 note="Native, up to two scans.")
+            if t.target != "gb10-1":  # Already included as the width control below.
+                native.append(t)
         # One-scan controls for the fixed-width comparison in docs/forms.md.
         if t.target.endswith("-1") and (t.build in ("v4-128", "v4-256-r16", "v4-256-r24", "v4-256-r32")
                                        or (t.target == "gb10-1" and t.build == "native")):
             build = "128-bit adds" if "256" not in t.build else f"256-bit adds, register limit {t.build[-2:]}"
             add("U5", "a2", t, ("lookup1_us", "Per-lane lookup"), ("delay1_us", "Delayed masks"),
                 note=f"{build}, one scan.")
+
+    # Complete the native 2 × 2 sweep without renumbering existing Explorer links.
+    for t in native:
+        add("U5", "a2", t, ("lookup1_us", "Per-lane lookup"), ("delay1_us", "Delayed masks"),
+            note="Native, one scan.")
 
     for n in (1, 8, 16):
         t = multicore(f"ryzen-{n}", f"ryzen-9950x3d/{n}-steps")
