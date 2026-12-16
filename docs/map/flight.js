@@ -19,11 +19,19 @@ const gpuParts={
   a2:{P1:['host','lanes','memory'],R2:['host','memory','cores']},
 };
 const glyphs={
+  planes:'<path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
   pan:'<path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4m12-8 4 4-4 4"/>',
   home:'<circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',
   expand:'<path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/>',
   orbit:'<ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-32 12 12)"/><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="6" cy="6" r="1"/>'
+};
+const levelQuestion={
+  P:'Can we skip the scan? If not, which word supplies the rows?',
+  J:'How are comparisons grouped and assigned to workers?',
+  L:'Which pairs or parts of a pair run side by side?',
+  U:'What does each lane store and how does it update it?',
+  R:'How do we recover each distance and put it back in input order?'
 };
 const svg=id=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[id]}</svg>`;
 
@@ -103,16 +111,24 @@ export function createFlight(main,api) {
       </div>
     </header>
     <div class="cockpit"><div class="flight-view">
-      <div class="sky" role="group" tabindex="0" aria-label="3D decision tangle and hardware. Select a sphere or a chip area. Use arrow keys to pan.">
-        <canvas aria-hidden="true"></canvas>
-        <button class="problem" data-command="problem"></button>
+      <div class="flight-tools">
         <div class="camera">
           ${cameraButton('plus','Zoom in')}${cameraButton('minus','Zoom out')}${cameraButton('pan','Pan instead of orbit (or Shift + drag)')}
           ${cameraButton('home','Fit whole scene')}
           <button data-command="motion"></button>${cameraButton('expand','Toggle wide view')}
         </div>
-        <div class="flight-guide"><span>Drag to orbit · Shift to pan · Scroll to zoom</span><span>Tap a decision or chip</span></div>
+        <div class="view-switch" role="group" aria-label="Decision layout">
+          <button data-view="planes" title="Arrange decisions on five parallel planes">${svg('planes')} Planes</button>
+          <button data-view="tangle" title="Show the organic decision tangle">${svg('orbit')} Tangle</button>
+        </div>
         <div class="flight-tip" hidden></div>
+      </div>
+      <div class="sky" role="group" tabindex="0" aria-label="3D decisions and hardware. Select a level, a sphere or a chip area. Use arrow keys to pan.">
+        <canvas aria-hidden="true"></canvas>
+        <button class="problem" data-command="problem"></button>
+        ${Object.entries(stages).map(([k,name],i)=>`<button data-level="${k}" class="plane-label" style="--tone:${colors[k]}"
+          title="Inspect ${name} decisions" aria-label="Inspect ${name} decisions"><span>0${i+1}</span> ${name}</button>`).join('')}
+        <div class="flight-guide"><span>Drag to orbit · Shift to pan · Scroll to zoom</span><span>Tap a decision or chip</span></div>
         <div class="flight-callout" aria-live="polite" hidden></div>
       </div>
       <div class="flight-cue"></div>
@@ -125,7 +141,7 @@ export function createFlight(main,api) {
     </div><aside class="inspector" aria-label="Flight inspector"></aside></div>
     </section>`;
   let state,paths,path,sky,changed=new Set(),nodes,hover,selectedPart,anchor,lab,index,notice,previous;
-  let pane='decision', pinned=false, example=0, trace, step=0, cell=null;
+  let pane='decision', level, pinned=false, example=0, trace, step=0, cell=null;
   let timer, tracing=false, playing=false, pan=false, motion=!matchMedia('(prefers-reduced-motion: reduce)').matches;
   let following=motion;
   const abort=new AbortController();
@@ -169,7 +185,7 @@ export function createFlight(main,api) {
       `<button data-command="problem"><b>${f.id} · ${f.title}</b><span>${f.text}</span></button>`:
       `<button data-panel="chip">${icon('cpu')}<b>${path.target.name}</b><span>${chipSummary(path.target)} ↗</span></button>`;
     for(const el of main.querySelectorAll('[data-waypoint]')) {
-      el.setAttribute('aria-pressed',String((current?.id||state.choice)[0]===el.dataset.waypoint));
+      el.setAttribute('aria-pressed',String((current?.id[0]||level||state.choice[0])===el.dataset.waypoint));
     }
     if(pane==='letters') {
       const play=$('[data-command=playTrace]');
@@ -205,12 +221,14 @@ export function createFlight(main,api) {
   function highlight() {
     const current=beat();
     const id=current?.id || (hover && path.values[hover]?hover:state.choice);
-    const hardware=new Set(selectedPart && !current?[]:needed(id));
+    const group=level && !current && !path.values[hover];
+    const hardware=new Set(group?Object.keys(path.values).filter(k=>k[0]===level).flatMap(needed):
+      selectedPart && !current?[]:needed(id));
     if(selectedPart) hardware.add(selectedPart);
     const clients=selectedPart?Object.keys(path.values).filter(k=>needed(k).includes(selectedPart)):[];
     const pending=new Set(hover && !path.values[hover]?diff(path,entry(hover)):[]);
     const overrides={};
-    if(index>=0 && lab) {
+    if(index>=0 && lab && !level) {
       if(lab.type==='chain') {
         overrides.L1=index>=1?'Packed':'One / lane';
         overrides.L2=index>=2?'Two texts':'One text';
@@ -222,7 +240,7 @@ export function createFlight(main,api) {
     }
     sky.update({target:path.target,active:new Set(Object.keys(path.values)),selected:state.choice,overrides,
       preview:id,parts:hardware,hover:selectedPart,clients,pending,changed,names:nodes,
-      beat:current, playing, resources:needed(id), total:trace.total, pinned:pane==='decision'});
+      beat:current, playing, level, group, resources:group?[]:needed(id), total:trace.total, pinned:pane==='decision' && !level});
   }
   function hint(id) {
     const tip=$('.flight-tip');
@@ -246,11 +264,28 @@ export function createFlight(main,api) {
     motionLabel();
   }
 
+  function levelPanel(k) {
+    const row=choices.filter(c=>c.id[0]===k);
+    const active=row.filter(c=>path.values[c.id]);
+    const item=({id,title})=>{
+      const on=path.values[id];
+      return `<button data-jump="${id}" class="${on?'':'other-route'}"><b>${id}</b>
+        <span>${title}<small>${on||'↻ Switch to '+currentLabel(entry(id))}</small></span><i>›</i></button>`;
+    };
+    return `<section class="level-panel">
+      <span class="f-micro">Level 0${Object.keys(stages).indexOf(k)+1} / 05</span>
+      <h2>${stages[k]}</h2><p>${levelQuestion[k]}</p>
+      <h3>On route ${upper(path.route)} · ${active.length} of ${row.length}</h3>
+      ${active.map(item).join('')}
+      ${active.length===row.length?'':'<h3>Other routes</h3>'+row.filter(c=>!path.values[c.id]).map(item).join('')}
+      <p class="f-note">Levels group related decisions, not synchronized steps. Follow the green line along the edge to see how a shortcut can skip the scan.</p>
+    </section>`;
+  }
   function details() {
     const id=state.choice, c=get(id), t=path.target;
     const time=p=>data.runs[state.mode][p.target.id][state.input][p.route];
     const variants=Object.keys(routes).map(r=>paths.find(p=>p.route===r && p.values[id])).filter(Boolean);
-    const label=selectedPart?partName(selectedPart,t.gpu):pane==='letters'?'Trace letters':id+' · '+c.title;
+    const label=level?stages[level]+' decisions':selectedPart?partName(selectedPart,t.gpu):pane==='letters'?'Trace letters':id+' · '+c.title;
     $('[data-command=inspect]').textContent=label+' ↓';
     const uses=selectedPart?choices.filter(item=>path.values[item.id] && needed(item.id).includes(selectedPart)):[];
     const message=notice?`<div class="rewire"><div class="f-line"><span role="status">${notice}</span>
@@ -258,7 +293,7 @@ export function createFlight(main,api) {
       ${changed.size?`<details><summary>${changed.size} decisions changed</summary>${[...changed].map(k=>
         `<div><b>${k} · ${byId[k].title}</b><br>${previous.values[k]||'—'} → ${path.values[k]||'—'}</div>`).join('')}</details>`:''}</div>`:'';
     const panel=$('.inspector');
-    panel.style.setProperty('--tone',pane==='decision'?colors[id[0]]:'var(--cyan)');
+    panel.style.setProperty('--tone',pane==='decision'?colors[level||id[0]]:'var(--cyan)');
     const header=`<div class="readout"><div><span class="f-micro">Route ${upper(path.route)}</span><b>${routes[path.route]}</b></div>
       <div><a href="${source(data.sources[state.mode])}" title="Open the matched run medians">Whole list ↗</a><strong>${fmt(time(path))} <small>µs</small></strong></div></div>
       ${state.mode==='repeat' && path.route==='mp'?`<p class="reuse">Same list: reuses the plan${t.gpu?' and saved shortcut results':''}.</p>`:''}
@@ -266,11 +301,12 @@ export function createFlight(main,api) {
         `<button data-panel="${name.toLowerCase()}" aria-pressed="${pane===name.toLowerCase()}">${name}</button>`).join('')}</div>
       ${message}`;
     panel.scrollTop=0;
+    if(level) {panel.innerHTML=header+levelPanel(level);return}
     if(pane!=='decision') {
       panel.innerHTML=header+(pane==='letters'?letterPanel(trace):chipPanel(t,selectedPart,uses));
       return;
     }
-    panel.innerHTML=header+`<section class="what"><div class="f-line"><label class="f-micro" for="f-decision">${stages[id[0]]} / ${id}</label>
+    panel.innerHTML=header+`<section class="what"><div class="f-line"><button class="f-micro" data-level="${id[0]}" title="All ${stages[id[0]]} decisions">${stages[id[0]]} / ${id}</button>
         <select id="f-decision" aria-label="All decisions">${choices.map(({id:k,title})=>option(k,k+' · '+title+(path.values[k]?'':' ↻ '+currentLabel(entry(k))),k===id)).join('')}</select></div>
         <h2>${c.title}</h2><p>${c.question}</p>
         <details><summary>How it works</summary><p>${c.explanation}</p></details>
@@ -294,6 +330,7 @@ export function createFlight(main,api) {
   }
   // Copy a paused example, not a moving clock or a viewport-dependent camera.
   function snapshot() {
+    if(level) return {level,trial:''};
     if(selectedPart) return {chip:selectedPart,trial:''};
     if(pane==='letters') return {example:trace.from,frame:step,cell:cell?.join(',')||'',trial:''};
     return {};
@@ -313,6 +350,8 @@ export function createFlight(main,api) {
       const f=trace.frames[step];
       cell=f.id==='U1' && j===f.j && Number.isInteger(i) && i>=1 && i<=trace.rows.length?[i,j]:null;
       pin('letters');
+    } else if(Object.hasOwn(stages,params.get('level'))) {
+      pin('decision',params.get('level'));
     } else return;
     clearTimeout(timer);
     playing=tracing=false;
@@ -320,6 +359,7 @@ export function createFlight(main,api) {
   function update(s) {
     const old=path, focus=document.activeElement;
     state=s;
+    setView(s.view);
     $('.flight-callout').hidden=true;
     paths=pathsFor(targets[s.target],api);
     path=paths.find(p=>p.route===s.route);
@@ -350,10 +390,11 @@ export function createFlight(main,api) {
       const selector=buttonRoute?'[data-path="'+buttonRoute+'"]':implement?'[data-implement="'+implement+'"]':'#f-decision';
       $(selector)?.focus({preventScroll:true});
     }
-    if(pane==='decision' && s.trial!=='' && lab && +s.trial<lab.samples.length) vary(+s.trial);
+    if(pane==='decision' && !level && s.trial!=='' && lab && +s.trial<lab.samples.length) vary(+s.trial);
   }
   function pin(name,part) {
     pane=name; pinned=true; tracing=playing;
+    level=name==='decision'?part:null;
     $('.flight-callout').hidden=true;
     selectedPart=name==='chip'?part||selectedPart||'cores':null;
     if($('.flight').classList.contains('wide')) command('expand');
@@ -417,6 +458,11 @@ export function createFlight(main,api) {
       if(matchMedia('(max-width:940px)').matches) command('inspect');
     }
   }
+  function setView(view) {
+    for(const button of main.querySelectorAll('[data-view]'))
+      button.setAttribute('aria-pressed',String(button.dataset.view===(view||'planes')));
+    sky.arrange(view!=='tangle');
+  }
   sky=createSky($('.sky'),{
     manual:()=>{if(following) follow(false)},
     inspect:part=>inspect('chip',part)
@@ -426,6 +472,12 @@ export function createFlight(main,api) {
     if(!button) return;
     const d=button.dataset;
     if(d.command){command(d.command);return}
+    if(d.view) {
+      state.view=d.view==='tangle'?'tangle':'';
+      setView(state.view);
+      history.replaceState(null,'',href(snapshot()));
+    }
+    if(d.level) inspect('decision',d.level);
     if(d.panel) inspect(d.panel);
     if(d.node || d.jump) choose(d.node || d.jump);
     if(d.chip || d.resource) inspect('chip',d.chip || d.resource);
@@ -480,11 +532,14 @@ export function createFlight(main,api) {
     } else navigate({[key]:value});
   });
   listen(main,'pointerover',e=>{
+    if(e.pointerType!=='mouse') return;
     const id=e.target.closest('[data-node]')?.dataset.node;
-    if(e.pointerType==='mouse' && id && id!==hover) hint(id);
+    const row=e.target.closest('.level-panel [data-jump]')?.dataset.jump;
+    if(id && id!==hover) hint(id);
+    if(row && row!==hover) {hover=row;highlight()}
   });
   listen(main,'pointerout',e=>{
-    const node=e.target.closest('[data-node]');
+    const node=e.target.closest('[data-node],.level-panel [data-jump]');
     if(node && !node.contains(e.relatedTarget) && hover) hint(null);
   });
   listen(document,'keydown',e=>{

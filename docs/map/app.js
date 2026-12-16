@@ -72,11 +72,12 @@ function readState() {
   return {page: nav.includes(section) ? section : nav[0], target: target.id, route,
     choice: findChoice(p.get('choice'), route, target), mode: p.get('mode')==='repeat' ? 'repeat' : 'changed', input: p.get('input') === 'letters' ? 'letters' : 'words',
     layout: p.get('layout')==='1'?'1':'', relative: p.get('relative') === '1' ? '1' : '', probe: p.get('probe') || '', step: p.get('step') || '',
+    view: section === 'flight' && p.get('view')==='tangle' ? 'tangle' : '',
     trial: section === 'flight' && /^[0-3]$/.test(p.get('trial')) ? p.get('trial') : ''};
 }
 function href(change) {
   const {page, ...params} = {...state, ...change};
-  if (page !== 'flight') delete params.trial;
+  if (page !== 'flight') { delete params.trial; delete params.view; }
   return '#' + page + '?' + new URLSearchParams(Object.entries(params).filter(([,v]) => v !== ''));
 }
 function go(change, scroll = false) {

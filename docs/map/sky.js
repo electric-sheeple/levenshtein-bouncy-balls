@@ -22,13 +22,23 @@ const layers = [
   ['P2','P1','P3'], ['J2','J1','J4','J3','J7','J6','J5'],
   ['L5','L2','L4','L3','L7','L1','L6'], ['U6','U8','U3','U7','U1','U4','U2','U5'], ['R1','R2']
 ];
-const space = {};
+const space = {}, ordered = {};
+const levelY=i=>7.48-i*1.235;
+// In the planar layout every route has the same numbered sockets. Changing
+// backend lights different sockets instead of rearranging the work.
 layers.forEach((row,i) => row.forEach((id,j) => {
   const t = 2*j/(row.length-1)-1;
   const x = t * [2.8,4.7,5.25,4.98,1.55][i];
   const z = .72*Math.sin(t*4.4+i*2.7) - x*.18;
   space[id] = [x, 7.57-i*1.22 + .085*Math.cos(j*2.8+i*1.42), z];
+  const number=Number(id.slice(1))-1;
+  const gap=Math.min(2.85,9.43/(row.length-1));
+  ordered[id]=[.63+(number-(row.length-1)/2)*gap,levelY(i),0];
 }));
+const blend=(a,b,t)=>a+(b-a)*t;
+function position(id,t) {
+  return space[id].map((n,i)=>blend(n,ordered[id][i],t));
+}
 
 function camera(view,w,h) {
   const {yaw,pitch,zoom} = view;
@@ -72,6 +82,49 @@ function atmosphere(ctx,w,h,project) {
   ctx.restore();
 }
 
+// A shallow, chamfered sheet for each group of decisions. Draw the planes in
+// world space with the board's camera so they stay parallel through an orbit.
+function planes(ctx,project,model,labels,mix,place,regions,width) {
+  const focus=model.beat?.id[0] || (model.group?model.level:model.preview[0]);
+  for(let i=layers.length-1;i>=0;i--) {
+    const row=layers[i], k=row[0][0], y=levelY(i)-.12;
+    const tone=colors[k];
+    const bright=model.hover && !model.beat ? model.clients.some(id=>id[0]===k) : focus===k;
+    const label=labels[k];
+    label.hidden=!mix;
+    if(!mix) continue;
+    place(label,project(width<500?-5.75:-5.34,y,0));
+    label.style.opacity=mix;
+    label.classList.toggle('lit',bright);
+    label.setAttribute('aria-pressed',String(k===model.level));
+    const at=(x,z)=>project(x,y,z);
+    const hull=[[-6.22,-.57],[-5.94,-.87],[5.82,-.87],[6.1,-.57],
+      [6.1,.57],[5.82,.87],[-5.94,.87],[-6.22,.57]].map(([x,z])=>at(x,z));
+    ctx.save();
+    ctx.globalAlpha=mix;
+    const glass=ctx.createLinearGradient(hull[0].x,hull[0].y,hull[3].x,hull[3].y);
+    glass.addColorStop(0,tone+(bright?'52':'2e'));
+    glass.addColorStop(.24,tone+(bright?'24':'12'));
+    glass.addColorStop(.82,tone+(bright?'31':'19'));
+    glass.addColorStop(1,tone+(bright?'48':'29'));
+    const face=new Path2D();
+    for(const p of hull) face.lineTo(p.x,p.y);
+    face.closePath();
+    if(mix>.5) regions.push({level:k,face});
+    ctx.fillStyle=glass; ctx.fill(face);
+    ctx.strokeStyle=tone+(bright?'b8':'68');ctx.lineWidth=1;ctx.stroke(face);
+    line(ctx,at(-4.42,-.85),at(-4.42,.85),tone+'55',1);
+    for(let x=-4;x<5.9;x+=.5) line(ctx,at(x,-.83),at(x,.83),tone+'15',.7);
+    line(ctx,at(-5.94,.87),at(5.82,.87),tone+(bright?'ee':'80'),bright?1.7:1);
+    line(ctx,project(-5.94,y-.065,.87),project(5.82,y-.065,.87),tone+'50',.8);
+    for(const id of row) {
+      const x=ordered[id][0];
+      line(ctx,at(x-.14,.87),at(x+.14,.87),tone+(model.active.has(id)?'ff':'60'),2.4);
+    }
+    ctx.restore();
+  }
+}
+
 function curve(a,b,c,d) {
   return t => {
     const u=1-t, v=u*u*u, w=3*u*u*t, x=3*u*t*t, y=t*t*t;
@@ -107,10 +160,11 @@ function tube(ctx,a,b,c,d,color,power,phase,energy=false) {
   }
 }
 
-function wires(ctx,points,model,origin,time,sx,sy) {
+function wires(ctx,points,model,origin,time,{project,sx,sy},mix) {
   const {active,selected,preview}=model;
   const current=preview || selected;
   for(const id of layers[0]) {
+    if(mix===1 && !active.has(id)) continue;
     const end=points[id], dx=end.x-origin.x;
     tube(ctx,origin,{x:origin.x+dx*.17,y:origin.y+sy*.54},
       {x:end.x-dx*.09,y:end.y-sy*.66},end,colors.P,active.has(id)?1:0,time*.46);
@@ -118,20 +172,38 @@ function wires(ctx,points,model,origin,time,sx,sy) {
   for(const [i,[from,to]] of edges.entries()) {
     const a=points[from], d=points[to];
     const on=active.has(from)&&active.has(to);
-    const power=on?(from===current||to===current?2:1):0;
+    if(mix===1 && !on) continue;
+    const selectedEdge=model.group?from[0]===model.level || to[0]===model.level:from===current||to===current;
+    const power=on?(selectedEdge?2:1):0;
     const dx=d.x-a.x,dy=d.y-a.y;
     let b,c;
-    if (from[0]==='P' && to==='R2') {
+    const shortcut=from[0]==='P' && to==='R2';
+    if (shortcut) {
+      // Shortcuts have a dedicated bypass around the right edge. Crossing
+      // the other planes at a socket could suggest those jobs actually ran.
+      if(on && mix) {
+        const x=from==='P1'?6.36:6.23;
+        const upper=project(x,levelY(0)-.5,0), lower=project(x,levelY(4)+.48,0);
+        const phase=time*.4+i*.52;
+        ctx.globalAlpha=mix*(power===2 ? .94 : .5);
+        tube(ctx,a,{x:a.x+sx,y:a.y+sy*.57},{x:upper.x,y:upper.y-sy*.67},upper,colors.P,power,phase);
+        tube(ctx,upper,upper,lower,lower,colors.P,power,phase+.33);
+        tube(ctx,lower,{x:lower.x,y:lower.y+sy*.65},{x:d.x+sx,y:d.y},d,colors.P,power,phase+.66);
+        ctx.globalAlpha=1;
+      }
+      if(mix===1) continue;
       const x=origin.x+(from==='P1'?1:-1)*sx*7.7;
       b={x,y:a.y+dy*.10}; c={x,y:d.y-dy*.04};
     } else if (from[0]===to[0]) {
-      const bend=(i%2 ? .42 : -.42)*sy*clamp(Math.abs(dx)/sx*.47,.7,1.65);
+      const bend=blend(i%2 ? .42 : -.42,-.51,mix)*sy*clamp(Math.abs(dx)/sx*.47,.7,1.65);
       b={x:a.x+dx*.27,y:a.y+bend}; c={x:d.x-dx*.25,y:d.y+bend};
     } else {
-      const bend=Math.sin(i*234)*sx*.52;
+      const bend=Math.sin(i*234)*sx*.52*(1-mix);
       b={x:a.x+bend,y:a.y+dy*.64}; c={x:d.x-bend,y:d.y-dy*.54};
     }
+    ctx.globalAlpha=on && !shortcut?blend(1,power===2?1:.6,mix):1-mix;
     tube(ctx,a,b,c,d,colors[from[0]],power,time*.38+i*.641);
+    ctx.globalAlpha=1;
   }
 }
 
@@ -154,8 +226,8 @@ function lightning(ctx,start,end,time,idx,unit) {
 
 // Resolve projected label collisions in screen space, without changing the
 // order of edges or mutating the model when a camera move lines up two nodes.
-function positions(project,radius) {
-  const points=Object.fromEntries(Object.entries(space).map(([id,p])=>[id,project(...p)]));
+function positions(project,radius,mix) {
+  const points=Object.fromEntries(Object.keys(space).map(id=>[id,project(...position(id,mix))]));
   const all=Object.values(points);
   for(let k=0;k<6;k++) for(let i=0;i<all.length;i++) for(let j=0;j<i;j++) {
     const a=all[i], b=all[j], dx=a.x-b.x,dy=a.y-b.y;
@@ -171,6 +243,7 @@ export function createSky(box,actions) {
   const canvas=box.querySelector('canvas'), ctx=canvas.getContext('2d');
   const backdrop=document.createElement('canvas'), bg=backdrop.getContext('2d');
   const problem=box.querySelector('.problem');
+  const labelsByLevel=Object.fromEntries([...box.querySelectorAll('.plane-label')].map(el=>[el.dataset.level,el]));
   const nodes={}, chips={}, regions=[];
   const token=document.createElement('span');
   token.className='flight-token';
@@ -181,6 +254,7 @@ export function createSky(box,actions) {
   let width=0, height=0, resize=true, baseDirty=true, anchors={}, lens, layout, drag;
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
   let motion=!reduce.matches;
+  let flat=1, transition=1, mix=1;
   function schedule() {
     if(!frame && !document.hidden) frame=requestAnimationFrame(draw);
   }
@@ -231,14 +305,21 @@ export function createSky(box,actions) {
       }
       place(el,{x:screen.x,y:screen.y+Math.min(14,sy*.23)});
     }
-    layout=positions(project,clamp(Math.min(sx,sy)*1.12,width<=620?35:48,61));
-    const showNames=width>650 && height>510 && Math.abs(view.yaw)<.61;
+    planes(bg,project,model,labelsByLevel,mix,place,regions,width);
+    const radius=clamp(Math.min(sx,sy)*1.12,width<=620?35:48,61);
+    layout=positions(project,blend(radius,width<=620?29:40,mix),mix);
+    const compact=mix>.5 && height<600;
+    box.classList.toggle('compact-planes',compact);
+    const showNames=width>650 && (compact || height>510) && Math.abs(view.yaw)<.61;
     for(const [id,p] of Object.entries(layout)) {
       const el=nodes[id];
       place(el,p);
       // Suppress a secondary label rather than painting over another switch.
-      el.classList.toggle('named',showNames && !Object.values(layout).some(q =>
-        q!==p && q.y>p.y+5 && q.y<p.y+56 && Math.abs(q.x-p.x)<49));
+      const gap=compact?43:56;
+      const clear=!Object.values(layout).some(q =>
+        q!==p && q.y>p.y+2 && q.y<p.y+gap && Math.abs(q.x-p.x)<56);
+      el.classList.toggle('named',showNames && clear);
+      el.classList.toggle('crowded',mix>.5 && (!clear || width<=650));
     }
     // Anchor the input to the viewport, including during close inspection.
     // The tangle and board still use a single shared perspective camera.
@@ -259,6 +340,11 @@ export function createSky(box,actions) {
     const dt=Math.min(.06,(now-last)/1000);
     last=now;
     let moving=false;
+    if(transition!==flat) {
+      transition=reduce.matches || !motion?flat:clamp(transition+(flat?dt:-dt)*1.7,0,1);
+      mix=transition*transition*(3-2*transition);
+      baseDirty=true;moving=transition!==flat;
+    }
     for(const k of Object.keys(goal)) {
       if(view[k]===goal[k]) continue;
       const diff=goal[k]-view[k];
@@ -273,12 +359,12 @@ export function createSky(box,actions) {
     for(const [id,p] of Object.entries(layout)) {
       // Bob around the projected equilibrium without moving a pointer target.
       const el=nodes[id], phase=.86*time+space[id][0]*.47+space[id][1]*.6;
-      const offset=Math.min(sy*.04,2.4)*Math.sin(phase);
+      const offset=(1-mix)*Math.min(sy*.04,2.4)*Math.sin(phase);
       points[id]={x:p.x,y:p.y+offset};
       el.firstElementChild.style.transform='translateY('+offset+'px)';
     }
     ctx.drawImage(backdrop,0,0,width,height);
-    wires(ctx,points,model,{x:origin.x,y:origin.y+20},time,sx,sy);
+    wires(ctx,points,model,{x:origin.x,y:origin.y+20},time,lens,mix);
     const start=points[model.preview];
     if(model.hover) {
       // The pinned component remains visible alongside the playhead.
@@ -312,17 +398,18 @@ export function createSky(box,actions) {
     if(e.target!==box) return;
     const scale=ctx.getTransform().a;
     // Test front to back in reverse paint order.
-    return regions.findLast(r=>ctx.isPointInPath(r.face,e.offsetX*scale,e.offsetY*scale))?.id;
+    return regions.findLast(r=>ctx.isPointInPath(r.face,e.offsetX*scale,e.offsetY*scale));
   }
   let dragged=false;
   box.addEventListener('click',e=>{
     if(dragged) return;
     const part=partAt(e);
-    if(part) actions.inspect(part);
+    if(part?.level) labelsByLevel[part.level].click();
+    else if(part) actions.inspect(part.id);
   });
   box.addEventListener('pointerdown',e=>{
     dragged=false;
-    if(!e.isPrimary || (e.button!==0 && e.button!==2) || e.target.closest('.camera, .flight-tip')) return;
+    if(!e.isPrimary || (e.button!==0 && e.button!==2)) return;
     drag={x:e.clientX,y:e.clientY,id:e.pointerId,from:{...view},
       pan:e.button===2 || e.shiftKey || box.classList.contains('panning')};
   });
@@ -361,6 +448,11 @@ export function createSky(box,actions) {
   observer.observe(box);
   document.addEventListener('visibilitychange',schedule);
   return {
+    arrange(on) {
+      flat=Number(on);
+      if(!model) transition=mix=flat;
+      schedule();
+    },
     update(next) {
       if(model?.beat!==next.beat || (!model?.playing && next.playing)) started=performance.now();
       model=next;
@@ -370,6 +462,7 @@ export function createSky(box,actions) {
       for(const [id,el] of Object.entries(nodes)) {
         const active=next.active.has(id);
         el.classList.toggle('live',active);
+        el.classList.toggle('in-level',Boolean(next.group && active && id[0]===next.level));
         el.classList.toggle('changed',next.changed.has(id));
         el.classList.toggle('traced',next.clients.includes(id));
         el.classList.toggle('pending',next.pending.has(id));
@@ -394,7 +487,7 @@ export function createSky(box,actions) {
     },
     focus(id) {
       travel=7;
-      const [x,y,z]=space[id] || anchors[id];
+      const [x,y,z]=space[id]?position(id,flat):anchors[id];
       const step='PJLUR'.indexOf(id[0]);
       const near=step<0;
       goal={...home,x:x*.73,y:near?1.05:y*.72+1.12,z:z*.6,
