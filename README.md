@@ -13,10 +13,17 @@
 [`levenshtein.cpp`](levenshtein.cpp) computes all 2,556 byte Levenshtein distances of the 72-word list.
 Build it with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca)
 and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU tiles.
-The CPU and GPU share the Myers update, mask construction, score calculation and a diagonal scan:
-on a partially filled wide CPU pack, two stripes exchange carries; on a GPU, warp lanes do.
+Every Myers scan uses the same `Stripe::sweep`. Placement decides which text byte and
+pattern block a lane sees, and where its carry goes. The sweep advances independent
+CPU patterns, two cooperating halves of a SIMD pack, or a whole GPU warp.
 
-**µs per list, standalone / fastest matched experiment** (lower is better).
+| Source lines | Shared algorithm | Shared setup | CPU only | GPU only | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First shared stripe (`54b8b32`) | 100 | 80 | 490 | 141 | 811 |
+| Shared sweep | 137 | 81 | 448 | 126 | 792 |
+
+**Baseline timings (`54b8b32`), not yet remeasured for the shared sweep.**
+µs per list, standalone / fastest matched experiment (lower is better).
 The CPU comparison is against the faster of A1 and B for that worker count; the GPU comparison is against A2.
 
 | CPU + GPU | Serial | OpenMP, 1 | OpenMP, full team | CUDA |
@@ -27,7 +34,6 @@ The CPU comparison is against the faster of A1 and B for that worker count; the 
 
 On this list the largest deficit was 1.8% on 16 Ryzen cores. With random letters of the same
 lengths, the 20-core GB10 took 41.34 µs against A1’s 38.10 µs.
-Of 811 code lines, 100 are shared algorithm and 80 shared setup/interface; 490 are CPU-only and 141 GPU-only.
 [Measurements, counting method and reproduction](results/single-source/).
 
 ## Original races

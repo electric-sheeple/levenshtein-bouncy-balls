@@ -92,6 +92,15 @@ void check_boundaries() {
     runs.emplace_back("aaa");
     check(runs);
 
+    // The same run can be counted by warp lanes or by a SIMD byte chunk.
+    // Put hits on both sides of each boundary; zero padding is not a hit.
+    Words chunks{"", std::string(130, '\xff'), "aaa"};
+    for (int length : {31, 32, 33, 63, 64, 65, 127, 128, 129}) {
+        auto& text = chunks.emplace_back(length, '\xff');
+        text[1] = 'a';
+    }
+    check(chunks);
+
     // The last circular text still contains byte 255 after that byte disappears
     // from the wrapped patterns. A shared 'b' prevents the disjoint shortcut.
     for (char c : {'\xff', 'a'})
