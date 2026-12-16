@@ -20,7 +20,7 @@ function alignment(rows,cols,d) {
   return steps.reverse();
 }
 
-export function lesson(route,gpu,example) {
+export function lesson(route,gpu,example,mode='changed') {
   const [from,to]=examples[example];
   const numeric=route==='c';
   // The implementations do not all put the shorter word on the same axis.
@@ -36,16 +36,25 @@ export function lesson(route,gpu,example) {
     b:['J1','L1','Put this pair in a tile.','Pack the short pattern with guard bits between words.'],
     a2:gpu?['J7','L4','One block owns this pair.','One 32-bit block holds all the rows. No cross-lane carry here.']
           :['J4','L4','A worker claims this rank.','All rows fit in one 64-bit block of a wavefront.'],
-    c:gpu?['J7','L7','The pair fits in a warp slot.','Neighboring lanes pass tile edges down the rows.']
+    c:gpu?['J7','L7','The pair fits in a warp slot.','The host groups this short pair with up to three other warp-sized jobs.']
          :['J5','L6','A worker claims this batch.','Short pairs use one lane each. Tiles hold numeric scores.'],
-    mp:gpu?['J7','L7','Assign a slot in a packed wave.','One lane can hold these rows. The other slots may carry other pairs.']
+    mp:gpu?['J7','L4','Find the pair on the GPU','One lane holds all these rows. No carry passes to a neighbor.']
           :['J1','L1','Group patterns sharing this text.','A single 8-bit lane can hold this pattern.'],
   }[route];
-  const frames=[
-    {id:'P1',j:0,title:'Check the pair',text:'Neither word is a repeated letter. No shortcut settles this pair, so we need a scan.'},
-    {id:schedule[0],j:0,title:schedule[2],text:'Rows: '+rows+'. Read '+cols+' across the columns.'},
-    {id:schedule[1],j:0,title:'Lay out '+m+' rows',text:schedule[3]},
-  ];
+  const packed=route==='mp' && gpu, reuse=route==='mp' && mode==='repeat';
+  const check={id:'P1',j:0,title:packed?'Check the pair on the host':'Check the pair',
+    text:reuse?'The saved plan has no shortcut for this pair. It still needs a scan.':
+      'Neither word is a repeated letter. No shortcut settles this pair, so we need a scan.'};
+  const job={id:schedule[0],j:0,title:reuse && !gpu?'Use the saved text batch':schedule[2],text:packed?
+    'The warp index picks a wave. The lane group picks a slot in its pair table.':
+    'Rows: '+rows+'. Read '+cols+' across the columns.'};
+  const lanes={id:schedule[1],j:0,title:'Lay out '+m+' rows',text:schedule[3]};
+  // Host planning and device indexing are distinct. A2, unlike MP, tests
+  // runs inside the job. The short C GPU path assigns its warp on the host.
+  const frames=packed?[check,{id:'J1',j:0,title:reuse?'Reuse the wave plan':'Build the wave plan',
+    text:reuse?'The host verifies the input. The GPU already has the pair table.':
+      'The host groups compatible pairs into waves and uploads the table.'},job,lanes]:
+    route==='a2'?[job,check,lanes]:route==='c' && gpu?[check,lanes,job]:[check,job,lanes];
   for(let j=1;j<=n;j++) {
     const byte=cols[j-1];
     const hits=range(m).map(i=>rows[i]===byte);
@@ -65,7 +74,10 @@ export function lesson(route,gpu,example) {
       n+' + '+rises+' − '+falls+' = '+total+'. Add rises and subtract falls down the last column.'});
   frames.push({...last,id:'R2',byte:null,title:'Write '+total+' to the pair’s slot',
     text:'The solver returns a distance. The highlighted edits show one way to get there.'});
-  for(const frame of frames) frame.duration=frame.byte?1800:3300;
+  for(const frame of frames) {
+    frame.duration=frame.byte?1800:3300;
+    frame.reusePlan=reuse && frame.id==='J1';
+  }
   return {route,numeric,rows,cols,from,to,transposed,example,steps,d,total,frames};
 }
 
@@ -135,6 +147,6 @@ export function traceBody(l,f,cell) {
       `<p class="f-note">${f.j?'Each cell is the edit distance between the prefixes ending at its row and column.':'∅ means an empty prefix. Its distance to any word is the length of that word.'}</p>`}
     ${live?`<div class="bits" style="--rows:${m}">${live}</div><p class="f-note">${f.compare?
       'A 1 marks an equal letter. It costs nothing to keep it on a diagonal move. The next step updates the distances.':numeric?
-      'C uses a numeric score: row + column − distance. An equal byte adds two on a diagonal move.':
-      (done?'':'Each bit compares this letter to one row. ')+'Myers encodes how the distance changes from the cell above.'}</p>`:''}`;
+      (done?'':'The moving digits give the diagonal gain for each row: 2 for a match, 1 otherwise. ')+'C scores a cell as row + column − distance.':
+      (done?'':'The moving bits follow row order: 1 means a match. ')+'Myers encodes how the distance changes from the cell above.'}</p>`:''}`;
 }

@@ -1,4 +1,5 @@
 import {partName,parts} from './diagram.js';
+import {flowChip} from './traffic.js';
 
 // Counts describe the hardware, not achieved throughput or utilization.
 // SM counts = published CUDA cores / FP32 cores per SM for that generation.
@@ -77,7 +78,8 @@ export function chipPanel(t,part,uses) {
       <div class="hardware-links">${Object.keys(parts).filter(k=>t.gpu||k!=='host').map(k=>
         `<button data-resource="${k}" aria-pressed="${part===k}">${partName(k,t.gpu)}</button>`).join('')}</div>
       <h3>Decisions using this resource</h3>
-      <div class="hardware-links">${uses.length?uses.map(c=>`<button data-jump="${c.id}">${c.id} · ${c.title}</button>`).join('')
+      <div class="resource-uses">${uses.length?uses.map(c=>`<div>
+        <button data-jump="${c.id}">${c.id} · ${c.title} ↗</button>${flowChip(c.flow)}</div>`).join('')
         :'<p class="f-note">None mapped here on this route.</p>'}</div>
     </section>
     <section class="cutaway"><h3>Reading the cutaway</h3>

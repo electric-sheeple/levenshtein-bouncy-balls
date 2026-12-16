@@ -68,12 +68,13 @@
 .camera svg { width:18px;height:18px }
 .flight-guide { position:absolute;left:1.6rem;top:4.45rem;color:var(--dim);font-size:.77rem;pointer-events:none }
 .flight-guide span+span { display:none }
-.flight-tip {
-  position:absolute; z-index:5; right:1.15rem; top:1.35rem; border:1px solid #436389; border-radius:9px;
-  background:#0a1934ed; padding:.56rem .8rem; font-size:.82rem; max-width:14rem; pointer-events:none;
-  box-shadow:0 6px 24px #02071744;
+.flight-tip:not([hidden]) {
+  position:absolute;grid-area:3/1;inset:0;z-index:5;pointer-events:none;
+  padding:.25rem .74rem;border-top:1px solid #31527c;background:#0d203c;
+  text-align:center;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:.18rem;font-size:.81rem;line-height:1.28
 }
-.flight-tip span { display:block;color:#a8e8fd;font-size:.79rem;margin-top:.18rem }
+.flight-tip span {color:#b4e9ff;font-size:.76rem}
 .flight-callout {
   position:absolute; z-index:6; bottom:1.2rem; left:1.45rem; max-width:calc(100% - 3rem); color:#e7f9ff;
   padding:.66rem 1rem; border-inline-start:3px solid var(--cyan); background:#09152beb;
@@ -247,7 +248,6 @@
   .flight select {font-size:.74rem;min-height:2rem;padding-left:.42rem;padding-right:1.3rem;background-position:right .19rem center}
   .camera {left:.75rem;top:.7rem;flex-direction:column}
   .flight-guide {display:none}
-  .flight-tip {top:.6rem;right:.7rem;font-size:.74rem}
 }
 @media (max-width:620px) {
   .inspector {display:block}
@@ -279,7 +279,6 @@
   .flight-track>button {flex:1;padding:.46rem}
   .flight-track>button[data-command=inspect] {flex:2;white-space:normal;padding:.38rem}
   .flight-track>button svg {width:15px;height:15px}
-  .flight-tip {top:auto;bottom:.4rem;right:.5rem}
 }
 @media (max-width:370px) {
   .f-top {gap:.4rem;padding-inline:.5rem}
@@ -405,7 +404,6 @@
   .camera button {width:1.6rem;height:1.6rem}
   .flight-track {flex-wrap:wrap;padding:.6rem}
   .waypoints button {font-size:.73rem;padding:.32rem;gap:.35rem}
-  .flight-tip {font-size:.73rem;max-width:11rem}
 }
 @container (max-width:610px) {
   .waypoints {width:100%;flex:none}
@@ -496,7 +494,6 @@
   }
   .flight-tools .camera,.view-switch {position:static;display:flex;flex-direction:row;padding:.12rem;border-radius:7px}
   .view-switch button {font-size:.72rem;height:1.65rem;padding-inline:.48rem}
-  .flight-tip {top:100%;bottom:auto}
   .plane-label {font-size:clamp(.55rem,2.4cqw,.68rem)}
 }
 @container (max-width:360px) {
@@ -519,4 +516,81 @@
 }
 @container (max-width:499px) {
   .plane-label {padding:.15rem .04rem}
+}
+
+/* The strip stays readable when an orbit leaves no clear space on a wire. */
+.flight-token {width:auto;min-width:24px;padding-inline:.28rem}
+.chip-pin.hot {border-color:var(--signal);background:#081629f5;color:var(--signal)}
+.cargo {
+  position:absolute;left:0;top:0;z-index:3;white-space:nowrap;letter-spacing:-.01em;
+  color:var(--signal);background:#081529f5;font-weight:650;font-size:.715rem;
+  padding:.2rem .42rem;border:1px solid color-mix(in srgb,var(--signal) 64%,#182746);
+  border-radius:6px;box-shadow:0 2px 6px #050c20,0 0 11px color-mix(in srgb,var(--signal) 20%,transparent)
+}
+.cargo:hover {color:white;border-color:white}
+.flight .in {--signal:#62eaff}
+.flight .out {--signal:#ffbf72}
+.flight .use {--signal:#c4a4ff}
+.flight .choice {--signal:#acbdda}
+.flight .skip {--signal:#46f3cf}
+.flight .data {--signal:#9aceff}
+.flight .flow-item {display:flex;align-items:center;font-size:.755rem;gap:.22rem}
+.flight .flow-item b {color:var(--signal);font-weight:620}
+.flight .flow-item span {color:#b6c8e3}
+.flight-cue {min-height:4.15rem;gap:.8rem;padding:.3rem 1rem}
+.cue-caption button {display:block;padding:0;max-width:29rem}
+.cue-caption svg {display:inline;vertical-align:middle;margin-right:.5rem}
+.cue-caption span {display:block;font-size:.73rem;margin-top:.16rem}
+.flow-strip {display:flex;align-items:stretch}
+.flight .flow-strip .flow-item {
+  flex-direction:column;justify-content:center;padding:.1rem clamp(.54rem,1.05cqw,1.1rem);text-align:center;
+  border-inline-start:1px solid #2c4260;line-height:1.28;max-width:10.7rem
+}
+.flow-strip .flow-item span {font-size:.7rem;white-space:nowrap}
+.flow-strip .flow-item:hover,.flow-item:focus-visible {background:#162e4e}
+.inspector .link-summary {padding-block:.8rem}
+.link-summary .f-line {margin-bottom:.4rem}
+.link-summary .f-line button,.flow-panel .f-line button {color:var(--cyan);font-size:.79rem}
+.resource-uses>div {margin-top:.62rem;border-top:1px solid #293d59;padding-top:.45rem}
+.resource-uses [data-jump] {color:var(--cyan);font-size:.8rem}
+.inspector .flow-item {width:100%;padding-block:.27rem;justify-content:space-between}
+.inspector .flow-item:hover b {text-decoration:underline}
+.flow-panel {grid-column:1/-1}
+.flow-panel .f-line {margin-bottom:1rem}
+.flow-panel .f-line button:first-child {font-weight:670;font-size:.99rem;color:white}
+.flow-panel code {
+  display:block;margin-top:.68rem;color:#c1eaff;background:#071324;border-radius:6px;
+  padding:.54rem .64rem;font:500 .76rem/1.76 var(--mono);white-space:normal
+}
+.flow-panel h3 {margin-top:1rem;margin-bottom:.46rem}
+.flow-detail {
+  display:block;width:100%;text-align:left;padding:.64rem .74rem;margin-top:.38rem;
+  color:#bacce6;line-height:1.48;font-size:.78rem;
+  border:1px solid #293d59;border-inline-start:3px solid var(--signal);border-radius:7px
+}
+.flow-detail.use,.flow-detail.choice {border-inline-start-style:dashed}
+.flow-detail:hover {background:#1b2c47}
+.flow-detail[aria-pressed=true] {border-color:var(--signal);background:#152a44}
+.flow-detail span {display:flex;gap:.38rem;justify-content:space-between;align-items:center;color:var(--signal)}
+.flow-detail b {font-weight:650;font-size:.89rem}
+.flow-detail small {text-transform:uppercase;letter-spacing:.04em}
+.flow-detail strong {display:block;color:white;margin:.09rem 0 .24rem;font-weight:560}
+@container (max-width:850px) {
+  .flight-cue {gap:.4rem;padding-inline:.42rem}
+  .flight .flow-strip .flow-item {padding-inline:.38rem;font-size:.72rem}
+  .flight .flow-strip .flow-item span {font-size:.64rem}
+  .flight-cue .cue-caption button {padding:0;text-align:left;font-size:.75rem}
+  .flight-cue .cue-caption button span {font-size:.69rem}
+}
+@container (max-width:710px) {
+  .flight-cue {display:grid;grid-template-columns:100%;gap:.13rem;min-height:6.4rem;align-content:center}
+  .flight-cue .cue-caption button {margin:auto;text-align:center;max-width:none}
+  .flow-strip {justify-content:center}
+  .flight .flow-strip .flow-item {flex:1;gap:.06rem;font-size:.68rem;max-width:11rem;padding:.18rem .1rem}
+  .flight .flow-strip .flow-item:first-child {border-left:0}
+  .flow-strip .flow-item span {white-space:normal}
+}
+@media (max-width:710px) {
+  .flight-view {height:clamp(670px,139vw,810px)}
+  .wide .flight-view {min-height:670px}
 }
