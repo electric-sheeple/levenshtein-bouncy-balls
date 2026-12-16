@@ -97,9 +97,9 @@ export function letterPanel(l) {
       `<option value="${i}" ${l.example===i?'selected':''}>${a} → ${b}</option>`).join('')}</select></div>
     <p class="f-note">Select a cell to compare its three inputs. ${l.transposed?'The scan swaps the words. Distance is symmetric.':'Read the second word from left to right.'}</p>
     <div class="letter-steps"><button data-command="playTrace"></button>
-      <button data-command="prev" aria-label="Previous step">‹</button>
+      <button data-command="prev" aria-label="Previous step" aria-keyshortcuts="ArrowLeft" title="Previous step (←)">‹</button>
       <input id="letter-step" type="range" min="0" max="${l.frames.length-1}" aria-label="Letter trace step">
-      <button data-command="next" aria-label="Next step">›</button></div>
+      <button data-command="next" aria-label="Next step" aria-keyshortcuts="ArrowRight" title="Next step (→)">›</button></div>
     <div class="letter-body"></div>
     <p class="f-note">This pair illustrates the math, not processor cycles. The time above measures the whole list. A dot in the alignment marks a gap.</p></section>`;
 }

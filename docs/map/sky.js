@@ -516,7 +516,7 @@ export function createSky(box,actions) {
   box.addEventListener('contextmenu',e=>e.preventDefault());
   box.addEventListener('keydown',e=>{
     const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
-    if(!dir) return;
+    if(!dir || e.altKey || e.metaKey || e.ctrlKey || (dir[0] && !e.shiftKey)) return;
     e.preventDefault(); actions.manual();
     pan(goal.panX+dir[0]*.05,goal.panY+dir[1]*.05);
   });

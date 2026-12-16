@@ -107,7 +107,7 @@ export function createFlight(main,api) {
     <div class="cockpit"><div class="flight-view">
       <div class="flight-tools">
         <div class="camera">
-          ${cameraButton('plus','Zoom in')}${cameraButton('minus','Zoom out')}${cameraButton('pan','Pan instead of orbit (or Shift + drag)')}
+          ${cameraButton('plus','Zoom in')}${cameraButton('minus','Zoom out')}${cameraButton('pan','Pan instead of orbit (or Shift + drag / Shift + arrows)')}
           ${cameraButton('home','Fit whole scene')}
           <button data-command="motion"></button>${cameraButton('expand','Toggle wide view')}
         </div>
@@ -116,12 +116,12 @@ export function createFlight(main,api) {
           <button data-view="tangle" title="Show the organic decision tangle">${svg('orbit')} Tangle</button>
         </div>
       </div>
-      <div class="sky" role="group" tabindex="0" aria-label="3D decisions and hardware. Select a level, a sphere, a link or a chip area. Use arrow keys to pan.">
+      <div class="sky" role="group" tabindex="0" aria-label="3D decisions and hardware. Select a level, a sphere, a link or a chip area. Left and Right step through the trace. Shift and arrows pan.">
         <canvas aria-hidden="true"></canvas>
         <button class="problem" data-command="problem"></button>
         ${Object.entries(stages).map(([k,name],i)=>`<button data-level="${k}" class="plane-label" style="--tone:${colors[k]}"
           title="Inspect ${name} decisions" aria-label="Inspect ${name} decisions"><span>0${i+1}</span> ${name}</button>`).join('')}
-        <div class="flight-guide"><span>Drag to orbit · Shift to pan · Click a line to inspect</span><span>Tap a decision, line or chip</span></div>
+        <div class="flight-guide"><span>← → Step · Drag to orbit · Shift to pan · Click a line to inspect</span><span>Tap a decision, line or chip</span></div>
         <div class="flight-callout" aria-live="polite" hidden></div>
       </div>
       <div class="flight-cue"></div>
@@ -459,13 +459,20 @@ export function createFlight(main,api) {
       `<strong>${lab.names[index]} · ${fmt(lab.samples[index])} µs</strong> ${lab.note} Not part of the route time.`;
   }
   function command(action) {
-    if(action==='tour' || action==='playTrace') {
-      playing=!playing;
+    const delta=action==='prev'?-1:action==='next'?1:0;
+    if(delta || action==='tour' || action==='playTrace') {
+      if(!delta) playing=!playing;
+      else {
+        // From the overview, show the first frame rather than skipping it.
+        // Once inside the trace, step without changing the playback state.
+        const next=!beat() && !step ? 0 : step+delta;
+        if(!trace.frames[next]) return;
+        step=next;
+      }
       $('.flight-callout').hidden=true;
-      if(playing && !pinned && pane!=='letters') {pane='letters'; details()}
+      if(!pinned && pane!=='letters') {pane='letters'; details()}
       cell=null; advance(); return;
     }
-    if(action==='prev' || action==='next') seek(step+(action==='next'?1:-1));
     if(action==='follow') follow(!following);
     if(action==='pan') {
       pan=!pan;
@@ -587,6 +594,13 @@ export function createFlight(main,api) {
     if(node && !node.contains(e.relatedTarget) && hover) hint(null);
   });
   listen(document,'keydown',e=>{
+    if(e.key==='ArrowLeft' || e.key==='ArrowRight') {
+      if(e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      // Handle our own slider too: native range input would pause the tour.
+      if(e.target.isContentEditable || e.target.closest?.('select,textarea,input:not(#letter-step)')) return;
+      e.preventDefault();
+      command(e.key==='ArrowLeft'?'prev':'next');
+    }
     if(e.key==='Escape') {
       command('home');
       if($('.flight').classList.contains('wide')) command('expand');
