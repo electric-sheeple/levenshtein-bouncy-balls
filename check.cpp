@@ -106,6 +106,14 @@ void check_boundaries() {
     for (char c : {'\xff', 'a'})
         check({std::string(65, c) + "b", std::string(66, c) + "b", std::string(67, '\xff') + "b"});
 
+    // Cross both mask-building thresholds with the same table shape. The
+    // intersection first includes byte 255, then vanishes, then returns.
+    for (int span : {31, 32, 63, 64}) {
+        const auto text = std::string(95, '\xff') + static_cast<char>(255 - span);
+        for (char c : {'\xff', 'a', '\xff'})
+            check({text, std::string(94, c) + 'b'});
+    }
+
     std::mt19937 random{147};
     Words words;
     for (int length : {1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 1025, 1031}) {

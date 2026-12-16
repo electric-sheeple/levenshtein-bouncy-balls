@@ -25,6 +25,40 @@ OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES="{${cpus//,/
 Odd rounds ran OpenMP (1, 8/10, 16/20), CUDA, serial; even rounds reversed that order.
 Repeat a process if the cgroup’s `nr_throttled` changes. The GB10 uses the ten X925s first.
 
+## Lean lane map
+
+[Matched run medians](lean.tsv), in µs per list, **first stripe / lane map / lean lane map**
+(`initial` / `baseline` / `final`). The two references are `54b8b32` and `d7393d7`.
+Five rounds per configuration, except eleven for i9 OpenMP: the duplicate control
+differed by 2.3% at eight workers in the first five. All eleven rounds count.
+
+| Target | 72 words | Random letters, same lengths |
+| --- | ---: | ---: |
+| Ryzen serial | 72.68 / 72.39 / 72.41 | 83.37 / 83.83 / 84.14 |
+| Ryzen OpenMP 1 | 72.80 / 73.59 / 72.53 | 83.55 / 84.92 / 84.28 |
+| Ryzen OpenMP 8 | 11.99 / 13.36 / 12.14 | 14.87 / 15.70 / 15.46 |
+| Ryzen OpenMP 16 | 11.19 / 12.42 / 11.30 | 13.77 / 14.00 / 14.21 |
+| RTX 2000E Ada | 43.53 / 43.74 / 43.80 | 61.24 / 61.82 / 61.88 |
+| i9 serial | 177.51 / 178.41 / 175.67 | 204.52 / 205.50 / 204.83 |
+| i9 OpenMP 1 | 176.01 / 176.44 / 176.30 | 203.78 / 203.29 / 205.47 |
+| i9 OpenMP 8 | 33.83 / 35.22 / 34.24 | 43.13 / 43.19 / 44.11 |
+| i9 OpenMP 16 | 24.28 / 23.70 / 23.93 | 25.81 / 25.91 / 26.18 |
+| TITAN RTX | 44.36 / 43.79 / 43.77 | 48.99 / 48.82 / 48.52 |
+| GB10 serial | 241.22 / 241.57 / 240.72 | 295.94 / 297.25 / 296.58 |
+| GB10 OpenMP 1 | 241.15 / 241.22 / 240.78 | 296.29 / 296.86 / 296.69 |
+| GB10 OpenMP 10 | 33.31 / 33.60 / 33.66 | 40.61 / 41.18 / 41.33 |
+| GB10 OpenMP 20 | 28.48 / 28.80 / 29.09 | 41.25 / 41.90 / 42.14 |
+| GB10 CUDA | 37.12 / 37.54 / 37.28 | 42.40 / 42.91 / 42.74 |
+
+The CPU now uses one height dispatch and one mask reader for short, full and paired scans.
+For repeated characters, workers count complete chunks and handle any SIMD suffix separately.
+On the 72 words this version recovered most of the eight-worker gap to the first stripe.
+On random letters the largest loss against the lane map was 2.1% (i9, eight workers).
+
+Each GPU thread holds a one-element SIMD vector, so lane construction and local score
+reduction no longer need scalar versions. CUDA register counts stayed at 39 (Ada),
+43 (TITAN) and 40 (GB10), with zero stack bytes on all three.
+
 ## Lane map
 
 [Matched run medians](lane-map.tsv), in µs per list, **first stripe / shared sweep / lane map**
@@ -48,11 +82,14 @@ On i9/8 the map still trails the first stripe by 7.6% on words. On i9/16 the sam
 map function timed at 24.29 and 23.87 µs, so the difference from 23.84 µs is inconclusive.
 Both GPUs retained the sweep's register counts (43 on TITAN, 40 on GB10) and zero stack bytes.
 
-To reproduce, use the backend settings above with the two frozen sources:
+## Reproduce either map comparison
+
+Use the backend settings above. For the earlier comparison, use `d7393d7` as
+`final` and change the baseline below to `6190cb4`.
 
 ```sh
 mkdir -p build
-git show 6190cb4:levenshtein.cpp > build/baseline.cpp
+git show d7393d7:levenshtein.cpp > build/baseline.cpp
 git show 54b8b32:levenshtein.cpp > build/initial.cpp
 cmake -S . -B build/team -DLEV_BACKEND=omp -DCMAKE_BUILD_TYPE=Release \
     -Dlev_baseline=build/baseline.cpp -Dlev_initial=build/initial.cpp \
@@ -79,6 +116,12 @@ The CPU queue, packing and pruning remain in `packs`; the GPU pair mapping, pane
 and transfers remain in `warps`. Count nonblank, non-comment lines including braces, charging
 private branches and helpers outside those namespaces to their respective targets too.
 
+**Lean lane map** (SHA-256 `af83fe15b5315b274e4ee7f8eccc1da0cf1572c7646e0f37a7752ac728f41294`):
+
+- CPU: lines 53–54, 56, 101, 108, 163–164, 173, 209, 215, 221–222, 297–298, 307–314, 324–325, 336–340, 357–358, 363–790, 927, 944, 951.
+- GPU: lines 25, 98–100, 107, 161, 227–232, 240, 247–248, 278, 792–914, 928, 937–938, 952.
+- Of the rest, lines 60–361 are the shared algorithm; the remainder is common infrastructure.
+
 **Lane map** (SHA-256 `8463c868ed4b55bcfbfbe0ab59c27903c7c094da98d5f6b1965233f707670c8e`):
 
 - CPU: lines 39, 54–55, 57–58, 78–79, 103, 110, 152, 169–170, 179, 215, 221, 227–228, 271, 305–306, 315–323, 330–341, 344–349, 355–359, 378–858, 1000, 1017, 1024.
@@ -98,4 +141,5 @@ private branches and helpers outside those namespaces to their respective target
 - Of the rest, lines 63–213 are the shared algorithm; the remainder is common infrastructure.
 
 The first stripe shared its diagonal loop only between the split CPU scan and the GPU warp.
-Private code fell from 631 to 574 to 571 lines, still above the original 620-line solver’s 526.
+Private code fell from 631 to 574 to 571 to 503 lines. The original 620-line solver
+had 526 private lines; the lean map has fewer private lines but more code overall.

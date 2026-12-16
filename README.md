@@ -13,18 +13,20 @@
 [`levenshtein.cpp`](levenshtein.cpp) computes all 2,556 byte Levenshtein distances of the 72-word list.
 Build it with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca)
 and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU tiles.
-Every Myers scan uses `Stripe::sweep`. `Group` maps logical positions to SIMD values or
-warp threads. For cooperating lanes, `Pipeline` uses the same owner and stage coordinates
-to select a mask, route the carry and read the final column.
+Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; each GPU
+thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
+For cooperating lanes, `Pipeline` uses the same owner and stage coordinates to select
+a mask, route the carry and read the final column.
 
 | Source lines | Shared algorithm | Shared setup | CPU only | GPU only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | First shared stripe (`54b8b32`) | 100 | 80 | 490 | 141 | 811 |
 | Shared sweep (`6190cb4`) | 137 | 81 | 448 | 126 | 792 |
-| Factored lane map | 183 | 81 | 446 | 125 | 835 |
+| Factored lane map (`d7393d7`) | 183 | 81 | 446 | 125 | 835 |
+| Lean lane map | 191 | 81 | 384 | 119 | 775 |
 
-The map adds 46 shared lines and removes three target-specific lines.
-[Matched lane-map timings on i9/TITAN and GB10](results/single-source/#lane-map).
+The latest change removes 68 target-specific lines and adds eight shared lines.
+[Matched timings on all three systems](results/single-source/#lean-lane-map).
 
 **First shared stripe (`54b8b32`) versus the experiments.**
 µs per list, standalone / fastest matched experiment (lower is better).
