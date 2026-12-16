@@ -15,18 +15,20 @@ Build it with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29b
 and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU tiles.
 Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; each GPU
 thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
-For cooperating lanes, `Pipeline` uses the same owner and stage coordinates to select
-a mask, route the carry and read the final column.
+`Stripe` uses those coordinates to select a mask, route the carry and read the final column.
+All five placements look up masks by **text byte, pattern block and owner**.
 
 | Source lines | Shared algorithm | Shared setup | CPU only | GPU only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | First shared stripe (`54b8b32`) | 100 | 80 | 490 | 141 | 811 |
 | Shared sweep (`6190cb4`) | 137 | 81 | 448 | 126 | 792 |
 | Factored lane map (`d7393d7`) | 183 | 81 | 446 | 125 | 835 |
-| Lean lane map | 191 | 81 | 384 | 119 | 775 |
+| Lean lane map (`6780d40`) | 191 | 81 | 384 | 119 | 775 |
+| Compact lane map (untimed) | 171 | 84 | 365 | 112 | 732 |
 
-The latest change removes 68 target-specific lines and adds eight shared lines.
-[Matched timings on all three systems](results/single-source/#lean-lane-map).
+Folding the pipeline into the stripe and sharing mask indexing and scratch allocation
+removed 26 target-specific lines and 17 shared lines. The [latest matched timings](results/single-source/#lean-lane-map)
+are for `6780d40`, not the compact version.
 
 **First shared stripe (`54b8b32`) versus the experiments.**
 µs per list, standalone / fastest matched experiment (lower is better).

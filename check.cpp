@@ -259,6 +259,16 @@ void check_boundaries() {
     std::string tall(2049, ' ');
     for (char& byte : tall) byte = static_cast<char>(1 + random() % 255);
     check({tall, "\xff" + tall, tall.substr(1) + "\x01", tall.substr(1024), ""});
+
+    // Same upload size, but moving a byte across the panel threshold changes
+    // which pairs need scratch. Then move the scratch boundary by one byte.
+    Words seams{tall.substr(0, 1024), tall.substr(1, 1026), tall.substr(2, 1025)};
+    check(seams);
+    seams[0].push_back(seams[1].back());
+    seams[1].pop_back();
+    check(seams);
+    seams[2].push_back('\xff');
+    check(seams);
 }
 
 void verify(const Words& words) {

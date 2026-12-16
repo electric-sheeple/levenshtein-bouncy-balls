@@ -84,8 +84,8 @@ Both GPUs retained the sweep's register counts (43 on TITAN, 40 on GB10) and zer
 
 ## Reproduce either map comparison
 
-Use the backend settings above. For the earlier comparison, use `d7393d7` as
-`final` and change the baseline below to `6190cb4`.
+Use the backend settings above and run these commands from a checkout of `6780d40`.
+For the earlier comparison, check out `d7393d7` and change the baseline below to `6190cb4`.
 
 ```sh
 mkdir -p build
@@ -116,6 +116,16 @@ The CPU queue, packing and pruning remain in `packs`; the GPU pair mapping, pane
 and transfers remain in `warps`. Count nonblank, non-comment lines including braces, charging
 private branches and helpers outside those namespaces to their respective targets too.
 
+**Compact lane map** (untimed, SHA-256 `f0446b644283ad66d446223bce1eb43e634f9ce822103bb8cd8008915e80f642`):
+
+- CPU: lines 60–61, 63, 65, 100, 111, 118, 171–172, 196, 215, 232–233, 243, 245–248, 267–271, 276–279, 283–284, 294–295, 317–318, 329–333, 350–351, 356–749, 891, 898.
+- GPU: lines 108–110, 117, 169, 184–185, 216, 222, 257, 266, 285, 299–304, 751–864, 884–885, 899.
+- Of the rest, lines 67–354 are the shared algorithm; the remainder is common infrastructure.
+
+Compared with `6780d40`, `cuobjdump` reports fewer registers per thread: Ada 39→38,
+TITAN 43→39 and GB10 40→37. Stack and local memory stayed at zero. Static instruction
+counts rose by 2.2%, 3.7% and 0.1%, respectively; neither metric establishes a speedup.
+
 **Lean lane map** (SHA-256 `af83fe15b5315b274e4ee7f8eccc1da0cf1572c7646e0f37a7752ac728f41294`):
 
 - CPU: lines 53–54, 56, 101, 108, 163–164, 173, 209, 215, 221–222, 297–298, 307–314, 324–325, 336–340, 357–358, 363–790, 927, 944, 951.
@@ -141,5 +151,5 @@ private branches and helpers outside those namespaces to their respective target
 - Of the rest, lines 63–213 are the shared algorithm; the remainder is common infrastructure.
 
 The first stripe shared its diagonal loop only between the split CPU scan and the GPU warp.
-Private code fell from 631 to 574 to 571 to 503 lines. The original 620-line solver
-had 526 private lines; the lean map has fewer private lines but more code overall.
+Private code fell from 631 to 574 to 571 to 503 to 477 lines. The original 620-line solver
+had 526 private lines; the compact map has fewer private lines but more code overall.
