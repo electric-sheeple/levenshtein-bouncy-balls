@@ -225,6 +225,12 @@ void check_boundaries() {
     for (std::size_t i = 0; i < panels.size(); ++i) panels[i].append(i, '\xff');
     panels.insert(panels.begin() + 2, {"", "\xff", std::string(513, 'a') + "b"});
     check(panels);
+
+    // A third warp panel must read the second boundary, not the first.
+    // Shift a long match across both seams, including a one-byte final panel.
+    std::string tall(2049, ' ');
+    for (char& byte : tall) byte = static_cast<char>(1 + random() % 255);
+    check({tall, "\xff" + tall, tall.substr(1) + "\x01", tall.substr(1024), ""});
 }
 
 void verify(const Words& words) {

@@ -1,6 +1,6 @@
 # Tuning
 
-[`levenshtein.cpp`](../levenshtein.cpp) has one switch of the build and several constants in the source.
+The [original `levenshtein.cpp`](https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/f734c9c45f0a8e79ac87d361942d6bf30ef1427d/levenshtein.cpp) has one switch of the build and several constants in the source.
 [algorithm.md](algorithm.md) describes the parts that they control.
 
 ## Warps of a thread block on a GPU
@@ -11,8 +11,8 @@ It sets the most warps of a thread block. An executor with smaller thread blocks
 If the list has two or more words above one panel, each thread block holds one warp.
 
 ```bash
-cmake -S . -B build/cuda -DLEV_WARPS_PER_BLOCK=4 …   # the CMake file alone
-bench/build.sh gpu -DLEV_WARPS_PER_BLOCK=4             # the GPU race
+cmake -S . -B build/cuda -DLEV_EXPERIMENT=blocks -DLEV_WARPS_PER_BLOCK=4 …
+bench/build.sh gpu -DLEV_EXPERIMENT=blocks -DLEV_WARPS_PER_BLOCK=4
 ```
 
 µs for one list of the 72 words, with the same build except the switch:

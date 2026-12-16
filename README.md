@@ -8,10 +8,36 @@
 
 ![Original benchmark rules: one thread, two-row Wagner–Fischer](media/rows-race.gif)
 
+## One source, three execution modes
+
+[`levenshtein.cpp`](levenshtein.cpp) computes all 2,556 byte Levenshtein distances of the 72-word list.
+Build it with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca)
+and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU tiles.
+The CPU and GPU share the Myers update, mask construction, score calculation and a diagonal scan:
+on a partially filled wide CPU pack, two stripes exchange carries; on a GPU, warp lanes do.
+
+**µs per list, standalone / fastest matched experiment** (lower is better).
+The CPU comparison is against the faster of A1 and B for that worker count; the GPU comparison is against A2.
+
+| CPU + GPU | Serial | OpenMP, 1 | OpenMP, full team | CUDA |
+| --- | ---: | ---: | ---: | ---: |
+| Ryzen 9 9950X3D + RTX 2000E Ada | 72.81 / 72.95 | 73.11 / 73.99 | 11.92 / 11.71 (16) | 43.64 / 43.88 |
+| Core i9-10980XE + TITAN RTX | 176.58 / 177.45 | 175.64 / 177.72 | 24.46 / 24.66 (16) | 44.29 / 45.42 |
+| DGX Spark GB10 | 240.90 / 238.85 | 241.01 / 239.18 | 28.51 / 31.33 (20) | 36.82 / 37.23 |
+
+On this list the largest deficit was 1.8% on 16 Ryzen cores. With random letters of the same
+lengths, the 20-core GB10 took 41.34 µs against A1’s 38.10 µs.
+Of 811 code lines, 100 are shared algorithm and 80 shared setup/interface; 490 are CPU-only and 141 GPU-only.
+[Measurements, counting method and reproduction](results/single-source/).
+
+## Original races
+
+The animations above and race table below use the original entries, not the new timings above.
+
 - Task: the exact byte Levenshtein distances of all 2,556 pairs of 72 words.
 - Input: [`levenshtein/levenshtein-words.txt`](https://github.com/bddicken/languages/blob/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein/levenshtein-words.txt) of bddicken/languages.
 - Interface: one call of `distances(char** words, int count)` for each list, the C interface of that benchmark.
-- Program: [`levenshtein.cpp`](levenshtein.cpp) with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca). It joins two placements of the algorithm in one file, and the backend of the build selects one. It is the entry of the CPU race and of the GPU race.
+- CPU and GPU race entry: the [original `levenshtein.cpp`](https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/f734c9c45f0a8e79ac87d361942d6bf30ef1427d/levenshtein.cpp). The backend of the build selects one of two placements.
 - Size: 620 lines of code. 94 lines serve both placements, 156 the GPU placement and 370 the CPU placement.
 - [`experiments/forms/`](experiments/forms) holds each placement alone. The GPU placement runs on a CPU, 14 to 32 times slower than the CPU placement. The CPU placement does not run on a GPU. [forms.md](docs/forms.md) has the times.
 - The two placements follow two other entries: can1357 on a CPU (329 lines) and SandSnip3r on a GPU (773 lines). [algorithm.md](docs/algorithm.md#sources-of-the-design) states what the program takes and what it adds.

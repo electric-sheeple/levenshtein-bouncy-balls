@@ -5,7 +5,7 @@ project(levenshtein LANGUAGES CXX)
 
 set(LEV_ALPAKA "${CMAKE_CURRENT_LIST_DIR}/third_party/alpaka" CACHE PATH "The alpaka checkout")
 set(LEV_CPU_ARCH native CACHE STRING "CPU target passed to -march")
-set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "The most warps of a thread block on a GPU")
+set(LEV_WARPS_PER_BLOCK 1 CACHE STRING "Maximum warps per block in the blocks and runtime experiments")
 set(LEV_SOURCE levenshtein.cpp CACHE STRING "Single-file implementation to check")
 set(LEV_EXPERIMENT "" CACHE STRING "Named alternative to the standalone source")
 set(LEV_COMPARE "" CACHE STRING "Semicolon-separated experiments to benchmark together")
