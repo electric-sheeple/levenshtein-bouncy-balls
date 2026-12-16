@@ -183,6 +183,17 @@ void check_boundaries() {
         check(group);
     }
 
+    // Every pair has a distinct distance (the difference in suffix lengths),
+    // so swapping circular owners cannot hide behind equal scores. Lengthening
+    // one word switches from dual owners to split stripes: a 321-row pattern
+    // beside a 513-row pattern has just one row beyond the 320-row seam.
+    Words owners;
+    for (int n : {1, 2, 5, 11, 23})
+        owners.push_back(std::string(321 - n, 'a') + std::string(n, 'b'));
+    check(owners);
+    owners.front().append(192, 'c');
+    check(owners);
+
     // A circular pack wraps, then a rectangle reads a prefix of the same masks.
     // Change the pattern alphabet between calls. The text range ends at byte 255
     // and is alternately disjoint from and overlapping the pattern range.

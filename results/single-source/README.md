@@ -25,22 +25,65 @@ OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES="{${cpus//,/
 Odd rounds ran OpenMP (1, 8/10, 16/20), CUDA, serial; even rounds reversed that order.
 Repeat a process if the cgroup’s `nr_throttled` changes. The GB10 uses the ten X925s first.
 
+## Lane map
+
+[Matched run medians](lane-map.tsv), in µs per list, **first stripe / shared sweep / lane map**
+(`initial` / `baseline` / `final`). Same protocol as above, with six extra OpenMP rounds
+on the i9 because the duplicate control varied. All eleven rounds count. No new Ryzen/Ada run.
+
+| Target | 72 words | Random letters, same lengths |
+| --- | ---: | ---: |
+| i9 serial | 177.96 / 178.73 / 177.90 | 204.46 / 205.97 / 204.75 |
+| i9 OpenMP 1 | 177.59 / 177.71 / 176.01 | 204.07 / 206.22 / 204.29 |
+| i9 OpenMP 8 | 33.08 / 35.99 / 35.58 | 42.68 / 43.08 / 44.58 |
+| i9 OpenMP 16 | 24.39 / 23.84 / 24.29 | 25.82 / 26.25 / 26.38 |
+| TITAN RTX | 44.44 / 44.07 / 43.91 | 49.44 / 48.98 / 48.92 |
+| GB10 serial | 241.54 / 241.70 / 241.44 | 296.43 / 297.55 / 297.30 |
+| GB10 OpenMP 1 | 241.03 / 241.04 / 240.58 | 295.90 / 296.32 / 295.33 |
+| GB10 OpenMP 10 | 33.23 / 33.57 / 33.44 | 40.69 / 41.10 / 41.02 |
+| GB10 OpenMP 20 | 28.48 / 28.88 / 28.82 | 41.39 / 42.00 / 41.92 |
+| GB10 CUDA | 37.20 / 37.33 / 37.33 | 42.42 / 42.61 / 42.69 |
+
+On i9/8 the map still trails the first stripe by 7.6% on words. On i9/16 the same
+map function timed at 24.29 and 23.87 µs, so the difference from 23.84 µs is inconclusive.
+Both GPUs retained the sweep's register counts (43 on TITAN, 40 on GB10) and zero stack bytes.
+
+To reproduce, use the backend settings above with the two frozen sources:
+
+```sh
+mkdir -p build
+git show 6190cb4:levenshtein.cpp > build/baseline.cpp
+git show 54b8b32:levenshtein.cpp > build/initial.cpp
+cmake -S . -B build/team -DLEV_BACKEND=omp -DCMAKE_BUILD_TYPE=Release \
+    -Dlev_baseline=build/baseline.cpp -Dlev_initial=build/initial.cpp \
+    '-DLEV_COMPARE=final;baseline;initial'
+cmake --build build/team
+```
+
 ## What is shared?
 
-In the [shared sweep](../../levenshtein.cpp), placement supplies `read(tick, block)` and, for
-cooperating lanes, the carry transport. `Stripe::sweep` advances the columns; `delta` reads
-only the live rows. Serial and OpenMP use the same CPU code.
+`Group<N>` splits a position into quotient and remainder. In a pipeline with N independent
+owners, lane `s*N+i` works on owner `i` at stage `s`. Its text column is `tick − s*delay`;
+its predecessor is N lanes away. For short patterns the same split locates a pack and
+a lane, with a guarded bit interval inside the lane. Serial and OpenMP use the same tiles.
 
 | Placement | What a lane owns | Carry between blocks |
 | --- | --- | --- |
-| Packed CPU | Several short patterns with guard bits | Reset at each independent register |
+| Packed CPU | Several short patterns with guard bits | Reset at each independent pack |
 | Full CPU column | One pattern for one text | Local, including the runtime-height fallback |
-| Split CPU column | Half a column | Across SIMD halves after two ticks |
+| Paired CPU | One pattern for one of two texts | Local; the second stream shifts the pattern window by one |
+| Split CPU column | One of two stages | Across SIMD halves after two ticks |
 | GPU panel | Up to 32 pattern bytes | Shuffle to the next lane after one tick; store at panel boundaries |
 
 The CPU queue, packing and pruning remain in `packs`; the GPU pair mapping, panel buffers
 and transfers remain in `warps`. Count nonblank, non-comment lines including braces, charging
 private branches and helpers outside those namespaces to their respective targets too.
+
+**Lane map** (SHA-256 `8463c868ed4b55bcfbfbe0ab59c27903c7c094da98d5f6b1965233f707670c8e`):
+
+- CPU: lines 39, 54–55, 57–58, 78–79, 103, 110, 152, 169–170, 179, 215, 221, 227–228, 271, 305–306, 315–323, 330–341, 344–349, 355–359, 378–858, 1000, 1017, 1024.
+- GPU: lines 25, 100–102, 109, 153, 167, 233–238, 246, 253–254, 272, 286, 360, 860–987, 1001, 1010–1011, 1025.
+- Of the rest, lines 62–376 are the shared algorithm; the remainder is common infrastructure.
 
 **Shared sweep** (SHA-256 `721b6252dff077004afae1cf6bbe979f5d06a3a84560182109019def68711aad`):
 
@@ -54,6 +97,5 @@ private branches and helpers outside those namespaces to their respective target
 - GPU: lines 16, 26, 100–102, 109, 157, 203–208, 784–937, 950, 959–960, 974.
 - Of the rest, lines 63–213 are the shared algorithm; the remainder is common infrastructure.
 
-The baseline shared its diagonal loop only between the split CPU scan and the GPU warp.
-The shared sweep reduces private code from 631 to 574 lines, still above the original
-620-line solver’s 526. These are source counts, not a measure of execution time.
+The first stripe shared its diagonal loop only between the split CPU scan and the GPU warp.
+Private code fell from 631 to 574 to 571 lines, still above the original 620-line solver’s 526.
