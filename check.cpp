@@ -155,6 +155,15 @@ void check_boundaries() {
     // A pair of equal-length texts shares the short-pattern masks, not column state.
     check({"x" + std::string(384, 'a'), std::string(384, 'b') + "x", "ab", "ba", "xa", "bx"});
 
+    // Reuse six slots, changing which bits are guards in each. The two
+    // equal-length texts must see the new live rows in both streams.
+    for (int length : {64, 31, 64}) {
+        Words batch{"x" + std::string(128, 'a'), std::string(128, 'a') + "y"};
+        for (int i = 0; i < (length == 64 ? 6 : 12); ++i)
+            batch.push_back(std::string(length - 1, 'a') + char('b' + i));
+        check(batch);
+    }
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
