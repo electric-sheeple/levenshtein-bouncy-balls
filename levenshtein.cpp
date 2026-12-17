@@ -771,18 +771,22 @@ struct Tile {
 };
 
 struct Jobs {
-    std::span<const Tile> tiles;
+    std::span<Tile> tiles;
     Size* next;
 
     void operator()(Acc auto const& acc, Triangle result) const {
+        run(acc, result, acc[layer::block].idx().x());
+    }
+
+    void run(Acc auto const& acc, Triangle result, Size first) const {
         Words cache; // Content is valid only for this invocation, not the next list.
         const bool reuse = cpu_width == 2 && acc[layer::block].count().x() <= 2;
-        for (Size i = acc[layer::block].idx().x(); i < tiles.size(); i = onAcc::atomicAdd(acc, next, Size{1}))
+        for (Size i = first; i < tiles.size(); i = onAcc::atomicAdd(acc, next, Size{1}))
             tiles[i].scan(acc, result, reuse ? &cache : nullptr);
     }
 };
 
-void schedule(Words words, std::span<Word> texts, Index prefix, Size concurrency, auto launch) {
+void schedule(Words words, std::span<Word> texts, Index prefix, Size concurrency, auto launch, Index gap = 0) {
     // With one worker there is no reason to split a pack's texts across tiles.
     // With many workers, cap the bytes per tile to keep the longest jobs short.
     // With more than ten workers the Spark also uses the slower Cortex-A725s.
@@ -842,7 +846,8 @@ void schedule(Words words, std::span<Word> texts, Index prefix, Size concurrency
 
     // Place each short pattern in the first slot with enough free rows, longest first.
     // Two guard bits stop addition carries and reset both horizontal differences.
-    for (auto shorts = texts.subspan(prefix); !shorts.empty();) {
+    // A partner can own the intervening rows; they remain texts for later strips.
+    for (auto shorts = texts.subspan(prefix + gap); !shorts.empty();) {
         std::array<Byte, flat_packs * lanes> next{};
         // A shorter pattern may still fit after a spill. Move each fit to
         // the front without disturbing the order of the skipped patterns.
