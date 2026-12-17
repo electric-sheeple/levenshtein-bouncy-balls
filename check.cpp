@@ -164,6 +164,17 @@ void check_boundaries() {
         check(batch);
     }
 
+    // Just past a vector boundary, fill each slot with 33 + 2 guards + 29 bits.
+    // Vary the scores by slot and by text; padding must not shift either stream.
+    for (int n : {5, 9, 17, 33}) {
+        Words batch{"x" + std::string(128, 'a'), std::string(128, 'b') + "y"};
+        for (int i = 0; i < n; ++i) {
+            batch.push_back(std::string(i, 'a') + "x" + std::string(32 - i, 'b'));
+            batch.push_back(std::string(i % 29, 'b') + "\xff" + std::string(28 - i % 29, 'a'));
+        }
+        check(batch);
+    }
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
