@@ -3,7 +3,8 @@
  * Link this file to alpaka::alpaka and call alpaka_finalize on its target.
  * The build selects a single backend: serial CPU, OpenMP team or CUDA device.
  *
- * Split a group into independent owners and cooperating stages.
+ * Split the sorted pair triangle at 64 bytes. Short rows share one scan
+ * across SIMD packs and warp lanes. Longer patterns use cooperating stages.
  * A position may be a value within a SIMD pack or a thread within a warp.
  * The same map gives each stage its pattern rows, text clock and predecessor.
  * Stripe::sweep advances the local blocks. A worker and a team run the same tiles.
@@ -63,6 +64,8 @@ struct Word {
     std::span<const Byte> bytes() const { return {data, length}; }
 };
 using Words = std::span<const Word>;
+using Wide = std::uint64_t; // A short pattern fits in one block.
+constexpr Size bits = std::numeric_limits<Wide>::digits;
 
 struct Triangle {
     Index count;
@@ -293,7 +296,9 @@ struct Stripe {
             const Index i = Local::item(lane);
             const auto* column = state.data() + (packed ? Local::group(slot) : 0);
             Length n = Delay ? active(lane, rows) : rows;
-            for (; n > width; n -= width) sum += (column++)->sum(i, ~Bits{});
+            // Keep single-block scores at a constant address (no CUDA stack slot).
+            if constexpr (Rows != 1 && !packed)
+                for (; n > width; n -= width) sum += (column++)->sum(i, ~Bits{});
             if (n) sum += column->sum(i, low_bits<Bits>(n) << offset);
             // Undo pad columns only across seams within this worker.
             if (stage + 1 < stages)
@@ -302,6 +307,44 @@ struct Stripe {
         return sum;
     }
 };
+
+// Specialize just the stream count, packs or blocks per stage, not the tile.
+template<Size First, Size Last>
+ALPAKA_FN_HOST_ACC void specialize(Size size, auto run) {
+    if constexpr (First < Last)
+        if (size > First) return specialize<First + 1, Last>(size, run);
+    run.template operator()<First>();
+}
+
+// Scheduling and execution agree on which equal-length texts share masks.
+ALPAKA_FN_HOST_ACC Size streams(Words words, Size slots, Size lanes, Size stride = 1) {
+    return slots <= 2 * lanes && words.size() > stride && words[0].length == words[stride].length ? 2 : 1;
+}
+
+// A row reuses the same masks for every earlier text. SIMD slots may
+// contain several patterns behind guard rows. A warp broadcasts one
+// pattern and distributes the texts across its lanes instead.
+template<class V, Size Slots>
+ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void short_row(Triangle result, Words texts, Words patterns, auto table,
+                                                  Index lane = 0, Index stride = 1) {
+    for (Index i = lane; i < texts.size();) {
+        const Size n = streams(texts.subspan(i), Slots, V::width(), stride);
+        specialize<1, 2>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
+            Stripe<V, N * Slots / V::width(), Slots, 1, 0, true> stripe;
+            const Byte* other = N == 2 ? texts[i + stride].data : nullptr;
+            stripe.template sweep<1, 2>(texts[i].length, table, {texts[i].data, other});
+            for (Index t = 0; t < N; ++t)
+                for (const Word& p : patterns) {
+                    const Word& text = texts[i + t * stride];
+                    if (&p <= &text) continue;
+                    // A singleton has a constant address. A dynamic subscript spills on CUDA.
+                    const Index slot = Group<Slots>::at(t, Slots == 1 ? 0 : p.slot);
+                    result.put(text, p, text.length + stripe.score(slot, p.length, p.offset));
+                }
+        });
+        i += n * stride;
+    }
+}
 
 /// A partial block is zero-padded. Zero cannot match a byte of a nonempty C string.
 template<unsigned Width>
@@ -336,7 +379,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void count_run(Acc auto const& acc, Triangle resu
 }
 
 namespace packs {
-using Bits = std::uint64_t;
+using Bits = Wide;
 constexpr unsigned native = getArchSimdWidth<Bits>(api::host, deviceKind::cpu);
 // Width and tile budgets are heuristics measured on Ryzen 9950X3D, i9-10980XE
 // and DGX Spark. Register pressure and microarchitecture matter as well as width.
@@ -344,7 +387,6 @@ constexpr unsigned native = getArchSimdWidth<Bits>(api::host, deviceKind::cpu);
 constexpr unsigned lanes = native == 2 ? 4 : native;
 constexpr unsigned flat_packs = native == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
-constexpr Size bits = std::numeric_limits<Bits>::digits;
 constexpr Size first_triple = 4, first_tall = 6, max_height = 16;
 constexpr Size half(Size n) { return divCeil(n, Size{2}); }
 constexpr bool staged(Size h) { return h >= first_tall && h <= max_height; }
@@ -354,19 +396,6 @@ using State = Column<Pack>;
 using Masks = MatchRows<Bits>;
 template<Size Rows, bool Dual>
 using Columns = Stripe<Pack, Rows, Dual ? lanes / 2 : lanes>;
-
-// Scheduling and execution agree on which equal-length texts share masks.
-[[maybe_unused]] Size streams(Words words, Size slots) {
-    return slots <= 2 * lanes && words.size() > 1 && words[0].length == words[1].length ? 2 : 1;
-}
-
-// Specialize just the stream count, packs or blocks per stage, not the tile.
-template<Size First, Size Last>
-void specialize(Size size, auto run) {
-    if constexpr (First < Last)
-        if (size > First) return specialize<First + 1, Last>(size, run);
-    run.template operator()<First>();
-}
 
 /// Patterns in a tile are a circular range of a group. A row holds the masks for one byte,
 /// in block order, with the same block of all the patterns contiguous.
@@ -404,17 +433,10 @@ struct Tile {
         if (hit) return window;
 
         // A retained group must cover every possible text byte, not just this tile.
-        auto [lo, hi] = keep ? std::pair<Byte, Byte>{1, 255} : alphabet(texts, 0, texts.size());
+        const auto [lo, hi] = keep ? std::pair<Byte, Byte>{1, 255} : alphabet(texts, 0, texts.size());
         const bool compare = native >= 8 && height > 1 && hi - lo < 64;
-        // Direct comparisons overwrite every requested mask in a compact range.
-        // For wider alphabets clear in bulk, then compare only the intersection.
-        if (!compare || hi - lo >= 32)
-            std::fill_n(table.data() + lo * pitch, (hi - lo + 1) * pitch, Bits{});
-        if (compare && hi - lo >= 32) {
-            const auto [low, high] = alphabet(group, first, count);
-            lo = std::max(lo, low);
-            hi = std::min(hi, high);
-        }
+        // Direct comparisons overwrite every requested mask.
+        if (!compare) std::fill_n(table.data() + lo * pitch, (hi - lo + 1) * pitch, Bits{});
         // NUL cannot occur in the input. For short patterns its row holds all
         // live (non-guard) bits, built together with the byte masks.
         if (height == 1) std::fill_n(table.data(), pitch, Bits{});
@@ -433,31 +455,12 @@ struct Tile {
         return window;
     }
 
-    /// Two blank bits separate adjacent patterns. Clearing up in the first stops an
-    /// addition carry. The second then sends zero horizontal bits into the next pattern.
-    template<Size Packs>
-    void flat(Triangle result, Words* cache) const {
-        // A single wide SIMD value increased register pressure on the X925.
-        // Keep one logical row of slots but advance it a pack at a time.
-        constexpr Index slots = Packs * lanes;
-        const Masks table = masks(1, slots, cache);
-        // A small number of packs leaves the next byte waiting on the preceding
-        // column. Interleave a second text of the same length when there is one.
-        for (Words batch = texts; !batch.empty();) {
-            const Size n = streams(batch, slots);
-            specialize<1, 2>(n, [&]<Size N> {
-                Stripe<Pack, N * Packs, slots, 1, 0, true> stripe;
-                stripe.template sweep<1, 2>(batch[0].length, table, {batch[0].data, N == 2 ? batch[1].data : nullptr});
-                finish(result, batch.first<N>(), stripe);
-            });
-            batch = batch.subspan(n);
-        }
-    }
-
     void scan(Acc auto const& acc, Triangle result, Words* cache) const {
         if (!height) return runs(acc, result);
         if (height == 1)
-            return specialize<1, flat_packs>(divCeil(count, Size{lanes}), [&]<Size N> { flat<N>(result, cache); });
+            return specialize<1, flat_packs>(divCeil(count, Size{lanes}), [&]<Size N> {
+                short_row<Pack, N * lanes>(result, texts, group, masks(1, N * lanes, cache));
+            });
         if constexpr (native >= 4 && lanes % 2 == 0)
             if (staged(height) && count <= lanes / 2) {
                 // Two equal-length texts share all but one mask column.
@@ -557,11 +560,9 @@ struct Tile {
     template<class S>
     void finish(Triangle result, Words batch, const S& stripe) const {
         for (Index t = 0; t < batch.size(); ++t)
-            for (Index i = 0; i < (S::packed ? group.size() : count); ++i) {
-                const Word& p = S::packed ? group[i] : at(group, first + S::pattern(t, i));
-                if (S::packed && &p <= &batch[t]) continue;
-                const Index slot = S::Slots::at(t, S::packed ? p.slot : i);
-                result.put(batch[t], p, batch[t].length + stripe.score(slot, p.length, S::packed ? p.offset : 0));
+            for (Index i = 0; i < count; ++i) {
+                const Word& p = at(group, first + S::pattern(t, i));
+                result.put(batch[t], p, batch[t].length + stripe.score(S::Slots::at(t, i), p.length));
             }
     }
 
@@ -597,8 +598,7 @@ struct Jobs {
     }
 };
 
-void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, auto launch) {
-    const Words texts{rest};
+void schedule(Words words, Words texts, std::span<Word> shorts, Size concurrency, auto launch) {
     // With one worker there is no reason to split a pack's texts across tiles.
     // With many workers, cap the bytes per tile to keep the longest jobs short.
     // With more than ten workers the Spark also uses the slower Cortex-A725s.
@@ -617,7 +617,7 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
             Size n = 1, bytes = batch.front().length;
             if (!tile.height) n = std::min<Size>(batch.size(), by_run ? 3 : 4);
             else while (n < batch.size() && bytes + batch[n].length <= budget) bytes += batch[n++].length;
-            if (tile.height == 1 && n == 1) n = streams(batch, tile.count);
+            if (tile.height == 1 && n == 1) n = streams(batch, tile.count, lanes);
             axis = batch.first(n);
             tiles.push_back(tile);
             batch = batch.subspan(n);
@@ -642,13 +642,13 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
     // Longest patterns first. In a group, each text compares the next half in circular
     // order. In an even group, only the first half owns the diametrically opposite pair.
     std::vector<Words> groups;
-    while (!rest.empty() && rest.front().length > bits) {
-        const Size height = blocks(rest.front().length);
+    for (Words remaining = texts.first(texts.size() - shorts.size()); !remaining.empty();) {
+        const Size height = blocks(remaining.front().length);
         const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
         Size n = 1;
-        while (n < rest.size() && blocks(rest[n].length) >= lower) ++n;
-        const Words group = rest.first(n);
-        rest = rest.subspan(n);
+        while (n < remaining.size() && blocks(remaining[n].length) >= lower) ++n;
+        const Words group = remaining.first(n);
+        remaining = remaining.subspan(n);
         // Fill a pack with the longer patterns so the shorter word supplies the loop
         // count. Turn the remaining rectangle round instead of scanning a near-empty pack.
         for (Words longer : groups) {
@@ -666,13 +666,14 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
             row(group, group.subspan(rank, std::min(step, n - rank)), rank + 1);
     }
 
-    // Place each short pattern in the first lane with enough free rows, longest first.
+    // Place each short pattern in the first slot with enough free rows, longest first.
+    // Two guard bits stop addition carries and reset both horizontal differences.
     // Reuse the layout for all texts. Each text owns only pairs with later patterns.
-    while (!rest.empty()) {
+    while (!shorts.empty()) {
         std::array<Byte, flat_packs * lanes> next{};
         // Each non-run has at least two bytes. No lane can fit more of them.
         constexpr Size per_lane = (bits + 2) / (2 + 2);
-        auto candidates = rest.first(std::min(rest.size(), next.size() * per_lane));
+        auto candidates = shorts.first(std::min(shorts.size(), next.size() * per_lane));
         for (Word& p : candidates) {
             const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
             if (slot == next.end()) { p.offset = bits; continue; }
@@ -683,13 +684,13 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
         const Size used = std::ranges::find(next, Byte{}) - next.begin();
         auto spill = std::ranges::stable_partition(candidates, [](const Word& p) { return p.offset < bits; });
         const Words patterns{candidates.begin(), spill.begin()};
-        rest = rest.subspan(patterns.size());
-        const Size end = texts.size() - rest.size() - 1;
+        shorts = shorts.subspan(patterns.size());
+        const Size end = texts.size() - shorts.size() - 1;
         // More independent columns per text mean fewer bytes per tile.
         const Size limit = native == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
         enqueue({texts.first(end), patterns, 0, used, 1}, concurrency == 1 ? ~Size{} : limit);
     }
-    const Words runs = Words{words}.first(words.size() - texts.size());
+    const Words runs = words.first(words.size() - texts.size());
     if (!runs.empty()) enqueue({words, runs, 0, 0, 0});
 
     const Size workers = std::min<Size>(tiles.size(), concurrency);
@@ -745,22 +746,43 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE int warp_panel(Acc auto const& acc, Word pattern,
     return warp_sum(acc, static_cast<int>(wave.score(lane, rows)));
 }
 
-/// A block is a warp. Its linear index names a pair in the sorted triangle.
-/// Only pairs of two tall words cross a panel; those ranks form a prefix.
+/// A warp takes one pair in the prefix triangle and cross rectangle, or
+/// a column of the short triangle, one independent text per lane.
 struct Jobs {
     const Word* words;
     Byte* boundaries;
-    Index longest;
+    Index longest, prefix;
 
     ALPAKA_FN_ACC void operator()(Acc auto const& acc, Triangle result) const {
         const Index rank = acc[layer::block].idx().x();
         constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>, panel = lanes * width;
         const Index lane = warp::getLaneIdx(acc);
-        // The triangle column b starts at pairs(b). The float estimate
-        // is b or b+1 for b <= 65535, so one integer check suffices.
-        Index b = static_cast<Index>(alpaka::math::sqrt(2.0f * rank)) + 1;
-        if (pairs(b) > rank) --b;
-        const Index a = rank - pairs(b);
+        Index a, b;
+        const Index cut = pairs(prefix);
+        if (rank < cut) {
+            // The triangle column b starts at pairs(b). The float estimate
+            // is b or b+1 for b <= 65535, so one integer check suffices.
+            b = static_cast<Index>(alpaka::math::sqrt(2.0f * rank)) + 1;
+            if (pairs(b) > rank) --b;
+            a = rank - pairs(b);
+        } else {
+            // Each short pattern gets one warp per long word, then one
+            // more warp for all earlier short words. No pair table to upload.
+            const Index r = rank - cut;
+            a = r % (prefix + 1);
+            b = prefix + r / (prefix + 1);
+            if (a == prefix) {
+                auto masks = onAcc::declareSharedMdArray<Wide, uniqueId()>(acc, CVec<Index, 256>{});
+                const MatchRows<Wide> table{&masks[0], 1};
+                // Byte zero stores the live bits. A single pattern needs no guards.
+                for (Index i = lane; i < 256; i += lanes) masks[i] = i ? Wide{} : ~Wide{};
+                onAcc::syncBlockThreads(acc);
+                if (!lane) table.add(words[b].data, words[b].length, 0);
+                onAcc::syncBlockThreads(acc);
+                return short_row<Simd<Wide, 1>, 1>(result, {words + prefix, b - prefix}, {words + b, 1}, table,
+                                                   lane, lanes);
+            }
+        }
         const bool keep = words[a].length <= panel;
         const Word pattern = words[keep ? a : b], text = words[keep ? b : a];
         if (pattern.uniform || text.uniform)
@@ -783,7 +805,7 @@ struct Jobs {
     }
 };
 
-void schedule(auto& queue, std::span<Word> words, Index lanes, long* output, auto launch) {
+void schedule(auto& queue, std::span<Word> words, Index shorts, Index lanes, long* output, auto launch) {
     static_assert(sizeof(Word) == 16 || host);
     const Size table = words.size_bytes(), count = pairs(words.size());
     Size bytes = table + lanes, tall = 0;
@@ -791,7 +813,10 @@ void schedule(auto& queue, std::span<Word> words, Index lanes, long* output, aut
         bytes += Size{lanes} + word.length;
         tall += word.length > lanes * width;
     }
+    // Tall pairs still occupy the first pairs(tall) ranks.
     const Index longest = words.front().length;
+    const Index prefix = words.size() - shorts;
+    const Index blocks = pairs(prefix) + shorts * (prefix + 1);
     // Append panel scratch on the device. Only the input prefix is transferred.
     const Size storage = bytes + 2 * pairs(tall) * longest;
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
@@ -807,8 +832,8 @@ void schedule(auto& queue, std::span<Word> words, Index lanes, long* output, aut
     }
     std::memcpy(packed.data(), words.data(), table);
     onHost::memcpy(queue, copy, packed, bytes);
-    const Jobs jobs{reinterpret_cast<const Word*>(copy.data()), copy.data() + bytes, longest};
-    launch(static_cast<Index>(count), jobs, scores.data());
+    const Jobs jobs{reinterpret_cast<const Word*>(copy.data()), copy.data() + bytes, longest, prefix};
+    launch(blocks, jobs, scores.data());
     onHost::wait(queue);
     std::copy_n(scores.data(), count, output);
 }
@@ -830,18 +855,22 @@ bool solve(char** input, Triangle result) {
         const bool uniform = n < 2 || std::memcmp(p, p + 1, n - 1) == 0;
         words.push_back({p, static_cast<Length>(n), static_cast<std::uint16_t>(i), uniform});
     }
-    // CPU tiles batch the runs separately. A warp tests for a run inside its pair.
+    // CPU tiles settle the runs separately. On the GPU, keep the longest
+    // pairs first and let short rows handle even runs and empty patterns.
+    // Split T(n) into T(long), long × short and T(short).
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     std::ranges::sort(ranked, std::greater{}, &Word::length);
+    const auto first = std::ranges::partition_point(ranked, [](const Word& w) { return w.length > bits; });
+    std::span<Word> shorts{first, ranked.end()};
     // A block is exactly one warp (one thread on the CPU).
     auto launch = [&](auto blocks, auto jobs, long* mapped = nullptr) {
         const Triangle target{result.count, mapped ? mapped : result.distances};
         queue.enqueue(onHost::ThreadSpec{Vec{blocks}, Vec{static_cast<decltype(blocks)>(lanes)}, executor},
                       KernelBundle{jobs, target});
     };
-    if constexpr (cpu) packs::schedule(words, ranked, device.getConcurrency(executor), launch);
-    else warps::schedule(queue, words, lanes, result.distances, launch);
+    if constexpr (cpu) packs::schedule(words, ranked, shorts, device.getConcurrency(executor), launch);
+    else warps::schedule(queue, words, shorts.size(), lanes, result.distances, launch);
     return true;
 }
 } // namespace

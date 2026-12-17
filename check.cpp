@@ -106,8 +106,8 @@ void check_boundaries() {
     for (char c : {'\xff', 'a'})
         check({std::string(65, c) + "b", std::string(66, c) + "b", std::string(67, '\xff') + "b"});
 
-    // Cross both mask-building thresholds with the same table shape. The
-    // intersection first includes byte 255, then vanishes, then returns.
+    // Cross the mask-building threshold without changing the table shape.
+    // The alphabets first share byte 255, then have no overlap, then share it again.
     for (int span : {31, 32, 63, 64}) {
         const auto text = std::string(95, '\xff') + static_cast<char>(255 - span);
         for (char c : {'\xff', 'a', '\xff'})
@@ -127,6 +127,21 @@ void check_boundaries() {
     duplicate.insert(128, "x");
     words.push_back(duplicate);
     check(words);
+
+    // A short column can span multiple trips around a warp. Equal-length
+    // texts a warp apart may share masks, but never scores. Start with an
+    // all-short triangle, then add runs, the cross rectangle and a tall pair.
+    Words columns;
+    for (int i = 0; i < 66; ++i) {
+        auto& word = columns.emplace_back(64, '\xff');
+        word[i % 64] = static_cast<char>(i + 1);
+    }
+    check(columns);
+    columns.insert(columns.begin(), {"", "x", std::string(64, 'x'), "xy"});
+    columns.push_back("a" + std::string(64, 'b'));
+    columns.push_back("b" + std::string(1024, 'a'));
+    columns.push_back(std::string(1025, 'b') + "a");
+    check(columns);
 
     // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
     // Send long carries through the first and change the matches on either side of the guards.

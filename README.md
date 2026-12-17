@@ -16,7 +16,10 @@ and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU 
 Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; each GPU
 thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
 `Stripe` uses those coordinates to select a mask, route the carry and read the final column.
-All five placements look up masks by **text byte, pattern block and owner**.
+All placements look up masks by **text byte, pattern block and owner**.
+When each word is at most 64 bytes, the same `short_row` loop can advance several
+patterns per CPU worker or several texts per warp. The CPU also uses this loop
+for short × long pairs; the GPU keeps those pairs on its cooperative wavefront.
 
 | Source lines | Shared algorithm | Shared setup | CPU only | GPU only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
