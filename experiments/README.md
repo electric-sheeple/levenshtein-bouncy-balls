@@ -53,6 +53,32 @@ of every entry. With a list it also checks each timed call against the C referen
 writes three medians per input as TSV. The first entry runs twice as a noise control.
 Add single-file entries to [the catalog](entries.cmake); the driver needs no per-entry edits.
 
+## One list on OpenMP and CUDA
+
+The experimental `hybrid` backend builds [the same solver](../levenshtein.cpp) twice.
+The [dispatcher](hybrid/hybrid.cpp) launches CUDA, runs the OpenMP team, then waits
+and copies one mapped result array back to the caller. The two sides write disjoint
+slots in original pair order. The three standalone builds need none of these files.
+
+On the DGX Spark, with Clang 22, OpenMP and CUDA 13:
+
+```bash
+CC=clang-22 CXX=clang++-22 cmake -S . -B build/mixed -DCMAKE_BUILD_TYPE=Release \
+    -DLEV_BACKEND=hybrid -DCMAKE_CUDA_ARCHITECTURES=121 \
+    -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" -DCMAKE_CUDA_HOST_COMPILER=g++-15 \
+    -DLEV_COMPARE='final;omp;cuda;sequential;runs-only;over-256;over-64'
+cmake --build build/mixed -j4
+OMP_NUM_THREADS=10 OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES='{5},{6},{7},{8},{9},{15},{16},{17},{18},{19}' \
+    taskset -c 5-9,15-19 build/mixed/bin/compare third_party/languages/levenshtein/levenshtein-words.txt
+```
+
+Here `final` gives the CPU every pair involving a uniform word and every pair
+with **both** lengths above 320 bytes. CUDA takes the rest. `sequential` waits
+for CUDA before starting the same CPU work. `runs-only`, `over-256` and `over-64`
+give the CPU just the uniform pairs or lower the length threshold. `omp` and
+`cuda` each solve the whole list. See [measurements and limitations](../results/hybrid/).
+Omit `LEV_COMPARE` in a fresh build directory to build just the hybrid checker (`check`).
+
 ## Runtime selection
 
 `-DLEV_EXPERIMENT=runtime` builds the [dispatcher](runtime/dispatcher.cpp) by [@psychocoderHPC] and all

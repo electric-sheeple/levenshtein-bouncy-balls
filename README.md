@@ -64,6 +64,9 @@ On this list the largest deficit was 1.8% on 16 Ryzen cores. With random letters
 lengths, the 20-core GB10 took 41.34 µs against A1’s 38.10 µs.
 [Measurements, counting method and reproduction](results/single-source/).
 
+The [GB10 hybrid experiment](experiments/README.md#one-list-on-openmp-and-cuda)
+uses both placements concurrently on different pairs of **one** list.
+
 ## Original races
 
 The animations above and race table below use the original entries, not the new timings above.
