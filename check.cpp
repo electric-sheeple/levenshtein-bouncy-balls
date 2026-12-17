@@ -114,6 +114,14 @@ void check_boundaries() {
             check({text, std::string(94, c) + 'b'});
     }
 
+    // Reuse a two-block table. Switch the last block between a complete
+    // vector comparison and individual bit inserts, including a one-bit tail.
+    for (int tail : {64, 63, 1, 64}) {
+        const auto prefix = std::string(63, '\xff') + '\xfe';
+        check({prefix + std::string(tail, '\xff'), prefix + std::string(tail, '\xfe'),
+               prefix + std::string(tail - 1, '\xfe') + '\xff'});
+    }
+
     std::mt19937 random{147};
     Words words;
     for (int length : {1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 1025, 1031}) {

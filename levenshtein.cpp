@@ -78,9 +78,10 @@ struct Triangle {
         distances[i * (2 * count - 1 - i) / 2 + j - i - 1] = distance;
     }
 
-    /// The run can keep at most its length in matching occurrences.
-    ALPAKA_FN_HOST_ACC void run(const Word& repeated, const Word& other, Length hits) const {
-        put(repeated, other, std::max(repeated.length, other.length) - std::min(repeated.length, hits));
+    /// A run keeps at most its length in matching occurrences.
+    /// Disjoint alphabets are the same bound with no matches at all.
+    ALPAKA_FN_HOST_ACC void retain(const Word& pattern, const Word& text, Length hits = 0) const {
+        put(pattern, text, std::max(pattern.length, text.length) - std::min(pattern.length, hits));
     }
 };
 
@@ -105,16 +106,10 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE auto distribute(Acc auto const& acc, auto count) 
                              onAcc::traverse::Tiled{}, onAcc::layout::Strided{});
 }
 
-/// A partial block is zero-padded. Zero cannot match a byte of a nonempty C string.
 template<unsigned Width>
-ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE auto load(const Byte* data, Size count = Width) {
+ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE auto load(const Byte* data) {
     Simd<Byte, Width> bytes;
-    if (count >= Width) bytes.copyFrom(data, AutoAligned{});
-    else {
-        std::array<Byte, Width> tail{};
-        std::copy_n(data, count, tail.begin());
-        bytes.copyFrom(tail.data(), AutoAligned{});
-    }
+    bytes.copyFrom(data, AutoAligned{});
     return bytes;
 }
 
@@ -155,7 +150,6 @@ struct MatchRows {
 
     // Clear by bank, then distribute (pattern, block) pairs. A worker
     // scans its own blocks in order; one warp can split a column by block.
-    // Vector comparisons can overwrite whole masks without a clearing pass.
     ALPAKA_FN_ACC ALPAKA_FN_INLINE void build(Acc auto const& acc, Index count, auto patterns,
                                               Alphabet used = {}, Length start = 0) const {
         constexpr unsigned bits = std::numeric_limits<Block>::digits;
@@ -164,13 +158,10 @@ struct MatchRows {
         const auto [lo, hi] = split ? Alphabet{0, 31} : used;
         const bool flat = !split && blocks == 1;
         const bool compare = !split && step == 1 && cpu_width >= 8 && blocks > 1 && hi - lo < 64;
-        // NUL cannot occur in a word. Row zero stores live bits: all ones
-        // for one unguarded pattern, or the union of occupied segments.
-        const bool guarded = flat && step == 1;
-        if (!compare)
-            for (auto i = lo * pitch() + lane; i < (hi + 1) * pitch(); i += step)
-                base[i] = flat && step > 1 && !i ? ~Block{} : Block{};
-        if (guarded) std::fill_n(base, pitch(), Block{});
+        // NUL cannot occur in a word: use row zero for the live segments.
+        for (auto i = lo * pitch() + lane; i < (hi + 1) * pitch(); i += step)
+            base[i] = Block{};
+        if (flat && !lane) std::fill_n(base, pitch(), Block{});
         if constexpr (!split && step > 1) onAcc::syncBlockThreads(acc);
         // A split column assigns each lane the same bank it just cleared.
         // Otherwise one worker builds every block of its pattern.
@@ -179,16 +170,18 @@ struct MatchRows {
         for (auto index : distribute(acc, count * shards)) {
             const Index i = Work::group(index.x());
             const Word& p = patterns[i];
-            const Index slot = guarded ? p.slot : i;
-            const unsigned offset = guarded ? p.offset : 0;
-            if (guarded) base[slot] |= low_bits<Block>(p.length) << offset;
+            const Index slot = flat ? p.slot : i;
+            const unsigned offset = flat ? p.offset : 0;
+            if (flat && p.length) base[slot] |= low_bits<Block>(p.length) << offset;
             for (Length h = Work::item(index.x()); h < blocks; h += shards) {
                 Block* row = at(h, slot);
                 const Length pos = start + std::min(p.length - start, h * bits);
                 const Length n = std::min(p.length - pos, Length{bits});
                 const Byte* data = p.data + pos;
-                if (compare) {
-                    const auto bytes = load<bits>(data, n);
+                // Complete blocks can use vector compares. A partial block
+                // only inserts its own bytes, just like a warp lane.
+                if (compare && n == bits) {
+                    const auto bytes = load<bits>(data);
                     for (unsigned c = lo; c <= hi; ++c)
                         row[c * pitch()] = (bytes == static_cast<Byte>(c)).toBits();
                 } else for (unsigned j = 0; j < n; ++j) {
@@ -562,7 +555,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void count_runs(Acc auto const& acc, Triangle res
             const Byte c = run.data[0];
             const Length n = text.uniform ? (text.data[0] == c ? text.length : 0)
                              : batch ? hits[c] : occurrences(acc, text, c);
-            if (!warp::getLaneIdx(acc)) result.run(run, text, n);
+            if (!warp::getLaneIdx(acc)) result.retain(run, text, n);
         }
     }
 }
@@ -653,73 +646,69 @@ struct Tile {
         const Alphabet used = test ? alphabet(patterns, slots) : Alphabet{};
         for (const Word& text : texts)
             if (test && std::ranges::none_of(text.bytes(), used)) {
-                for (Index i = 0; i < slots; ++i) {
-                    const Word& p = patterns[i];
-                    result.put(text, p, std::max(p.length, text.length));
-                }
+                for (Index i = 0; i < slots; ++i) result.retain(patterns[i], text);
             } else if (cpu_width <= 2 && height >= first_triple && height < first_tall)
                 columns<3>(text, table, result);
             else columns<(cpu_width > 2 ? 1 : 2)>(text, table, result);
-    }
-
-    // A fixed section owns its columns for the duration of the sweep.
-    // The fallback walks an arbitrary number of borrowed columns in place.
-    template<Size Rows, Size Steps, bool Dual>
-    static void section(std::span<State> out, Masks table, Size n, const Byte* text, const Byte* other) {
-        Columns<Rows, Dual, Steps> stripe;
-        if constexpr (Rows) std::copy_n(out.data(), Rows, stripe.state.begin());
-        else stripe.state = out;
-        stripe.sweep(n, table, {text, other});
-        if constexpr (Rows) std::copy_n(stripe.state.begin(), Rows, out.data());
     }
 
     template<Size Steps, bool Dual = false>
     void columns(const Word& text, Masks table, Triangle result) const {
         static thread_local std::vector<State> state;
         state.assign(height, State{});
-        // Narrow workers overlap two bytes, or three on unpruned four- and five-block tiles.
-        // Entry zero borrows the full column for a one-byte sweep. Do not
-        // instantiate three-byte kernels for shorter, unreachable heights.
-        static constexpr auto by_height = []<Size... I>(CVec<Size, I...>) {
-            return std::array{&section<Steps == 3 && I < first_triple ? 0 : I, Steps, Dual>...};
-        }(iotaCVec<Size, Steps == 3 ? first_tall : max_height + 1>());
         const bool prune = Dual || (cpu_width <= 2 && staged(height));
         const Size n = text.length;
         const Words bounds = patterns.bounds(slots);
         const Size shortest = bounds.back().length, longest = bounds.front().length;
         // A common cost bound covers every pattern in the pack.
         Size begin = 0, end = prune ? 0 : height, cap = std::max(n, longest);
-        const Size interval = prune ? (Dual ? 48 : 20) : n;
-        for (Size j = 0; j < n;) {
-            const bool tail = height > max_height || n - j < Steps;
-            const Size length = tail ? n - j : std::min(n - j, interval) / Steps * Steps;
-            if (tail) begin = end = 0; // Entry zero borrows the entire column, including retired rows.
-            else if (prune) {
+        // Fixed sections take whole ticks. The pruning intervals are
+        // multiples of the active tick width (48 × 1 or 10 × 2 bytes).
+        const Size stop = height > max_height ? 0 : n - n % Steps;
+        const Size interval = prune ? (Dual ? 48 : 20) : stop;
+        auto input = [&](Size j) { return std::array{text.data + j, Dual ? texts[1].data + j : nullptr}; };
+        for (Size j = 0; j < stop;) {
+            const Size length = std::min(stop - j, interval);
+            if (prune) {
                 // Retired blocks stay frozen: their vertical sums still give
                 // the prefix at the top of the live band.
-                std::array<Size, lanes> edge{};
-                // S(i,j) = i+j-distance(i,j). Completing through row i costs at
-                // most max(m+j, n+i) - S. Only narrow scans pay for a diagonal probe.
-                const Size diagonal = std::max(n, shortest) - n + j;
-                const Size probe = Dual ? 0 : std::min(shortest / bits, (diagonal + bits / 2) / bits);
-                for (Size h = 0; h < end; ++h) {
+                std::array<Index, lanes> edge{};
+                // On narrow packs, probe the block boundary nearest the diagonal
+                // of the remaining suffixes; do not probe past any pattern.
+                const Size probe = Dual ? 0 : std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
+                // At each boundary, S = row+j-distance(row,j). Completing
+                // through that point costs at most max(m+j,n+row) - S
+                // and at least max(m-n+2j,n-m+2*row) - S for pattern length m.
+                for (Size h = 1; h <= end; ++h) {
                     for (Size i = 0; i < lanes; ++i)
-                        edge[i] += bits - state[h].sum(i, ~Bits{});
-                    if (h + 1 == probe)
-                        cap = std::min(cap, std::max(longest + j, n + probe * bits) - std::ranges::min(edge));
-                    // A completion costs at least max(m-n+2j, n-m+2i) - S.
-                    if (h + 1 < height && 2 * j > n + cap - shortest + std::ranges::max(edge)) begin = h + 1;
-                    else if (end == height && h + 1 >= probe) break;
+                        edge[i] += bits - state[h - 1].sum(i, ~Bits{});
+                    if (h == probe)
+                        cap = std::min(cap, std::max(longest + j, n + h * bits) - std::ranges::min(edge));
+                    if (h < height && 2 * j > n + cap - shortest + std::ranges::max(edge)) begin = h;
+                    // At full height there is no need to scan beyond the
+                    // probe and the first boundary that cannot be retired.
+                    else if (end == height && h >= probe) break;
                 }
                 // During the next interval S can increase by at most two per byte.
                 const Size bottom = longest + cap - n + std::ranges::max(edge);
                 end = std::clamp(blocks(length + bottom / 2), end, height);
             }
-            by_height[end - begin](std::span{state}.subspan(begin), table.shifted(begin * table.width),
-                                   length, text.data + j, Dual ? texts[1].data + j : nullptr);
+            // Three-byte ticks only run on unpruned four- and five-block tiles.
+            // Keep each fixed sweep out of the pruning loop: inlining all
+            // heights slowed the narrow SIMD path on the Spark.
+            constexpr Size low = Steps == 3 ? first_triple : 1, high = Steps == 3 ? first_tall - 1 : max_height;
+            specialize<low, high>(end - begin, [&]<Size Rows>() __attribute__((noinline)) {
+                Columns<Rows, Dual, Steps> part;
+                std::copy_n(state.data() + begin, Rows, part.state.begin());
+                part.sweep(length, table.shifted(begin * table.width), input(j));
+                std::copy_n(part.state.begin(), Rows, state.data() + begin);
+            });
             j += length;
         }
-        Columns<0, Dual>{state}.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
+        // The same one-byte sweep handles leftover bytes and arbitrary heights.
+        Columns<0, Dual> whole{state};
+        if (stop < n) whole.sweep(n - stop, table, input(stop));
+        whole.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
     }
 };
 
