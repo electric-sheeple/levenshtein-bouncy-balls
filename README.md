@@ -17,6 +17,10 @@ Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; eac
 thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
 `Stripe` uses those coordinates to select a mask, route the carry and read the final column.
 All placements look up masks by **text byte, pattern block and owner**.
+`MatchRows::build` and byte counting use the same strided alpaka index map:
+a CPU worker takes the whole range, while a warp divides it among its lanes.
+The CPU groups at most `2 × pack width + 1` long words of similar height so
+each text owns at most one pack of pairs within its group.
 For patterns of at most 64 bytes, the same `short_row` loop can advance several
 patterns per CPU worker or several texts per warp. The CPU also uses this loop
 for short × long pairs; the GPU keeps those pairs on its cooperative wavefront.

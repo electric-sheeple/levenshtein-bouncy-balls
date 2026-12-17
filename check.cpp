@@ -251,6 +251,16 @@ void check_boundaries() {
         ring.push_back(std::string(513 - n, 'a') + std::string(n, '\xff'));
     check(ring);
 
+    // A full and a partial height group precede 18 patterns: one past the
+    // eight-lane circle limit, or two full four-lane circles.
+    Words bands;
+    for (int i = 0; i < 29; ++i) {
+        const int n = i < 8 ? 577 : i < 11 ? 321 : 65;
+        bands.push_back(std::string(n - i - 1, '\xff') + std::string(i + 1, 'a'));
+    }
+    std::reverse(bands.begin(), bands.end());
+    check(bands);
+
     // A circular pack wraps, then a rectangle reads a prefix of the same masks.
     // Change the pattern alphabet between calls. The text range ends at byte 255
     // and is alternately disjoint from and overlapping the pattern range.
