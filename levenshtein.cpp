@@ -864,7 +864,8 @@ void schedule(Words words, std::span<Word> texts, Index prefix, Size concurrency
         const Size limit = cpu_width == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
         enqueue({strip.texts, {strip.patterns}, used, 1}, concurrency == 1 ? ~Size{} : limit);
     }
-    const Words runs = words.first(words.size() - texts.size());
+    // Runs precede the ranked words, even if this team owns just a prefix.
+    const Words runs{words.data(), texts.data()};
     if (!runs.empty()) enqueue({words, {runs}, 0});
 
     const Size workers = std::min<Size>(tiles.size(), concurrency);
@@ -887,19 +888,25 @@ constexpr Index width = std::numeric_limits<Bits>::digits; // Pattern bytes per 
 struct Jobs {
     const Word* words;
     Byte* boundaries;
-    Index longest, prefix;
+    Index longest, prefix, shorts;
 
-    ALPAKA_FN_ACC void operator()(Acc auto const& acc, Triangle result) const {
+    ALPAKA_FN_ACC void operator()(Acc auto const& acc, Triangle result, Index covered = 0) const {
         const Index rank = acc[layer::block].idx().x();
         constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>;
         using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, Schedule{.delay = 1, .unroll = 32}>;
-        const Index cut = pairs(prefix);
+        // A partner may have settled the leading triangle. What remains
+        // is the suffix triangle and its rectangle against that prefix.
+        const Index rest = prefix - covered, cut = pairs(prefix) - pairs(covered);
         PairRow arc;
-        if (rank < cut) arc = PairRow::diagonal(prefix, rank);
+        if (rank < pairs(rest)) {
+            arc = PairRow::diagonal(rest, rank);
+            arc.owner += covered;
+            arc.first += covered;
+        } else if (rank < cut) arc = PairRow::rectangle(rest, rank - pairs(rest), 0, covered);
         else {
             // Prepend one row of short strips to the long × short rectangle.
             // Skip its first cell: the first short word has no earlier short text.
-            arc = PairRow::rectangle(result.count - prefix, rank - cut + 1, 0, prefix);
+            arc = PairRow::rectangle(shorts, rank - cut + 1, 0, prefix);
             if (!arc.owner) {
                 const Strip strip = Strip::before(words + prefix, {words + arc.first, 1});
                 return short_row<Simd<Wide, 1>, 1>(acc, result, strip);
@@ -920,9 +927,9 @@ struct Jobs {
     }
 };
 
-void schedule(auto& queue, std::span<Word> words, Index prefix, Index lanes, long* output, auto launch) {
+void schedule(auto& queue, std::span<Word> words, Index prefix, Index lanes, Triangle result, auto launch, Index covered = 0) {
     static_assert(sizeof(Word) == 16 || host);
-    const Size table = words.size_bytes(), count = pairs(words.size());
+    const Size table = words.size_bytes(), count = pairs(result.count);
     Size bytes = table + lanes, tall = 0;
     for (const Word& word : words) {
         bytes += Size{lanes} + word.length;
@@ -930,9 +937,9 @@ void schedule(auto& queue, std::span<Word> words, Index prefix, Index lanes, lon
     }
     const Index longest = words.front().length;
     const Index shorts = words.size() - prefix;
-    const Index blocks = pairs(prefix) + (prefix + 1) * shorts - (shorts != 0);
-    // Only the tall triangle needs panel scratch. Transfer just the input.
-    const Size storage = bytes + pairs(tall) * longest;
+    const Index blocks = pairs(prefix) - pairs(covered) + (prefix + 1) * shorts - (shorts != 0);
+    // Keep the original seam indices unless the partner owns every multi-panel pair.
+    const Size storage = bytes + (covered < tall ? pairs(tall) * longest : 0);
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
     auto& copy = persistent(storage, [&](Size n) { return onHost::alloc<Byte>(queue.getDevice(), n); });
     auto& scores = persistent(count, [&](Size n) { return onHost::allocMapped<long>(queue, n); });
@@ -946,15 +953,15 @@ void schedule(auto& queue, std::span<Word> words, Index prefix, Index lanes, lon
     }
     std::memcpy(packed.data(), words.data(), table);
     onHost::memcpy(queue, copy, packed, bytes);
-    const Jobs jobs{reinterpret_cast<const Word*>(copy.data()), copy.data() + bytes, longest, prefix};
+    const Jobs jobs{reinterpret_cast<const Word*>(copy.data()), copy.data() + bytes, longest, prefix, shorts};
     launch(blocks, jobs, scores.data());
     onHost::wait(queue);
-    std::copy_n(scores.data(), count, output);
+    std::copy_n(scores.data(), count, result.distances);
 }
 } // namespace warps
 
 template<bool cpu = host>
-bool solve(char** input, Triangle result) {
+bool solve(char** input, Triangle result, auto schedule) {
     static auto device = onHost::makeDeviceSelector(backend).makeDevice(0);
     static auto queue = device.makeQueue(std::conditional_t<cpu, queueKind::Blocking, queueKind::NonBlocking>{});
     static const Index lanes = device.getDeviceProperties().warpSize;
@@ -982,8 +989,8 @@ bool solve(char** input, Triangle result) {
         queue.enqueue(onHost::ThreadSpec{Vec{blocks}, Vec{static_cast<decltype(blocks)>(lanes)}, executor},
                       KernelBundle{jobs, target});
     };
-    if constexpr (cpu) packs::schedule(words, ranked, prefix, device.getConcurrency(executor), launch);
-    else warps::schedule(queue, words, prefix, lanes, result.distances, launch);
+    if constexpr (cpu) schedule(words, ranked, prefix, device.getConcurrency(executor), launch, result);
+    else warps::schedule(queue, words, prefix, lanes, result, launch);
     return true;
 }
 } // namespace
@@ -994,16 +1001,23 @@ struct distances_result_t {
     int count;
 };
 
-extern "C" distances_result_t* distances(char** words, int count) noexcept {
+static distances_result_t* calculate(char** words, int count, auto schedule) noexcept {
     const Size total = pairs(count);
     if (count < 0 || total > std::numeric_limits<int>::max()) return nullptr;
     auto* out = static_cast<distances_result_t*>(std::malloc(sizeof(distances_result_t)));
     if (!out) return nullptr;
     *out = {static_cast<long*>(std::malloc(sizeof(long) * total)), static_cast<int>(total)};
-    if (total && (!out->distances || !solve(words, {static_cast<Index>(count), out->distances}))) {
+    const Triangle result{static_cast<Index>(count), out->distances};
+    if (total && (!out->distances || !solve(words, result, schedule))) {
         std::free(out->distances);
         std::free(out);
         return nullptr;
     }
     return out;
+}
+
+extern "C" distances_result_t* distances(char** words, int count) noexcept {
+    return calculate(words, count, [](Words all, std::span<Word> texts, Index prefix, Size workers, auto launch, Triangle) {
+        packs::schedule(all, texts, prefix, workers, launch);
+    });
 }
