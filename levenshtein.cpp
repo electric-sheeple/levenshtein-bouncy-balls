@@ -190,6 +190,11 @@ struct Group {
     }
 };
 
+// A pattern window wraps at most once.
+ALPAKA_FN_HOST_ACC const Word& wrapped(Words words, Size i) {
+    return words[i < words.size() ? i : i - words.size()];
+}
+
 /// A stripe of Rows local blocks. Each stage of an owner
 /// sees the same text byte Delay ticks later. A single stage needs no history.
 template<class V, Size Rows, Index Owners = V::width(), Index Stages = 1, Index Delay = 0, bool Guarded = false>
@@ -223,24 +228,51 @@ struct Stripe {
     // A second text shifts the circular window by one, but shares guarded slots.
     ALPAKA_FN_HOST_ACC static constexpr Index pattern(Index stream, Index i) { return packed ? i : stream + i; }
 
+    // Connect each owner to its preceding stage. Divide its logical position
+    // into the worker supplying the edge and the SIMD element within it.
+    // For a SIMD pack the shuffle distance is zero; for a warp the element is zero.
+    // Wrap sends the last stage back to lane zero for the next panel.
+    template<bool Wrap>
+    ALPAKA_FN_ACC ALPAKA_FN_INLINE static Carry<V> forward(Acc auto const& acc, Index lane, Carry<V> across) {
+        return across.map([&](V v) ALPAKA_LAMBDA_INLINE {
+            return Slots::template map<V>(lane, [&](Index stage, Index owner) ALPAKA_LAMBDA_INLINE {
+                // A local pipeline always starts at the top row (+1).
+                // All lanes of a warp must participate, even the first.
+                if (local && !stage) return Bits{};
+                const Index src = Slots::at((stage + Stages - 1) % Stages, owner);
+                const Bits value = v[Local::item(src)];
+                if constexpr (Wrap) return warp::shfl(acc, whole, value, Local::group(src));
+                return warp::shflUp(acc, whole, value, Local::group(stride));
+            });
+        }).last();
+    }
+
     // A tick advances Steps adjacent bytes. Finish a partial step with a
     // one-byte sweep over the same state. Only the last block crosses lanes.
-    template<Size Steps = 1, unsigned Unroll = 1,
-             class Receive = std::nullptr_t, class Send = std::nullptr_t>
+    template<Size Steps = 1, unsigned Unroll = 1, bool Wrap = false, class Worker = std::nullptr_t>
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void sweep(Length length, auto table, std::array<const Byte*, 2> text,
-                                                  Index lane = 0, Index last = Stages - 1,
-                                                  Receive receive = {}, Send send = {}) {
+                                                  const Worker& acc = {}, Index last = Stages - 1,
+                                                  const Byte* input = nullptr, Byte* output = nullptr) {
+        Index lane = 0;
+        if constexpr (Delay) lane = Local::at(warp::getLaneIdx(acc), 0);
+        static_assert(!Wrap || !local);
         static_assert(Steps && Unroll && (!Delay || Steps == 1));
         const Length drain = last * Delay;
         const Length skew = local ? drain : lag(lane);
-        if constexpr (Delay) tail.fill(Carry<V>{~V{}, V{}}.last());
+        if constexpr (Delay)
+            tail.fill({V([&](Index i) ALPAKA_LAMBDA_INLINE { return Bits(lane + i >= stride); }), V{}});
         auto tick = [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
             std::array<Carry<V>, Steps> carry{};
-            if constexpr (!local) carry[0] = receive(t, tail.front());
-            else if constexpr (Delay) {
-                carry[0] = tail.front().map([](V v) ALPAKA_LAMBDA_INLINE {
-                    return V([&](Index i) ALPAKA_LAMBDA_INLINE { return i < stride ? Bits{} : Bits(v[i - stride]); });
-                });
+            // The queue holds incoming edges. Only a warp can start
+            // below the top row; lane zero then reads the previous panel.
+            if constexpr (Delay) {
+                const Bits edge = !lane && input && t < length ? input[t] : 0;
+                // Select each bit separately: branching on the whole carry
+                // slows the unrolled CUDA loop on GB10.
+                auto inject = [&](V v, Bits top) ALPAKA_LAMBDA_INLINE {
+                    return !local && !lane ? V::fill(top) : v;
+                };
+                carry[0] = {inject(tail.front().nonpositive, edge & 1), inject(tail.front().negative, edge >> 1)};
             }
             auto block = [&](Size i) ALPAKA_LAMBDA_INLINE {
                 // For a horizontal row, load live and match bits from the same
@@ -260,8 +292,13 @@ struct Stripe {
                     if constexpr (Delay) {
                         if (i + 1 == Rows) {
                             for (Size j = 1; j < Delay; ++j) tail[j - 1] = tail[j];
-                            if constexpr (local) tail.back() = across.last();
-                            else tail.back() = send(t, across).last();
+                            tail.back() = forward<Wrap>(acc, lane, across);
+                            // The last stage wraps to the first. Only the first worker
+                            // touches the seam, always reading ahead of its writes.
+                            if (output && !lane && t >= drain) {
+                                const auto out = tail.back();
+                                output[t - drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
+                            }
                         }
                     }
                     if (commit) state[i].advance(match, carry[k], across);
@@ -300,11 +337,28 @@ struct Stripe {
             if constexpr (Rows != 1 && !packed)
                 for (; n > width; n -= width) sum += (column++)->sum(i, ~Bits{});
             if (n) sum += column->sum(i, low_bits<Bits>(n) << offset);
-            // Undo pad columns only across seams within this worker.
+            // Undo padding using the edges queued at the receiving stage.
             if (stage + 1 < stages)
-                for (auto y : tail) sum += y.nonpositive[i] + y.negative[i];
+                for (auto y : tail) sum += y.nonpositive[i + stride] + y.negative[i + stride];
         }
         return sum;
+    }
+
+    // Invert the mask lookup for every complete result held by this worker.
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Words group,
+                                                   Size count, Size start = 0, Index step = 1) const {
+        static_assert(local);
+        for (Index t = 0; t < positions / (Owners * Stages); ++t) {
+            const Word& text = batch[t * step];
+            for (Index i = 0; i < count; ++i) {
+                const Word& p = wrapped(group, start + pattern(t, i));
+                if (packed && &p <= &text) continue;
+                // Keep a singleton slot constant: dynamic addressing spills on CUDA.
+                const Index owner = packed ? p.slot : i;
+                const Index slot = Slots::at(t, Owners == 1 ? 0 : owner);
+                result.put(text, p, text.length + score(slot, p.length, packed ? p.offset : 0));
+            }
+        }
     }
 };
 
@@ -333,14 +387,7 @@ ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void short_row(Triangle result, Words texts,
             Stripe<V, N * Slots / V::width(), Slots, 1, 0, true> stripe;
             const Byte* other = N == 2 ? texts[i + stride].data : nullptr;
             stripe.template sweep<1, 2>(texts[i].length, table, {texts[i].data, other});
-            for (Index t = 0; t < N; ++t)
-                for (const Word& p : patterns) {
-                    const Word& text = texts[i + t * stride];
-                    if (&p <= &text) continue;
-                    // A singleton has a constant address. A dynamic subscript spills on CUDA.
-                    const Index slot = Group<Slots>::at(t, Slots == 1 ? 0 : p.slot);
-                    result.put(text, p, text.length + stripe.score(slot, p.length, p.offset));
-                }
+            stripe.finish(result, texts.subspan(i), patterns, patterns.size(), 0, stride);
         });
         i += n * stride;
     }
@@ -403,15 +450,10 @@ struct Tile {
     Words texts, group;
     Size first, count, height;
 
-    // Linear text batches and circular pattern batches share the same index map.
-    static const Word& at(Words words, Size i) {
-        return words[i < words.size() ? i : i - words.size()];
-    }
-
     static auto alphabet(Words words, Size first, Size count) {
         Byte lo = 255, hi = 0;
         for (Size i = first; i < first + count; ++i)
-            for (Byte c : at(words, i).bytes()) {
+            for (Byte c : wrapped(words, i).bytes()) {
                 lo = std::min(lo, c);
                 hi = std::max(hi, c);
             }
@@ -442,7 +484,7 @@ struct Tile {
         if (height == 1) std::fill_n(table.data(), pitch, Bits{});
         const Size patterns = keep ? width : height == 1 ? group.size() : count;
         for (Size i = 0; i < patterns; ++i) {
-            const Word& p = at(group, keep ? i : first + i);
+            const Word& p = wrapped(group, keep ? i : first + i);
             if (height == 1) table[p.slot] |= low_bits<Bits>(p.length) << p.offset;
             if (!compare) layout.add(p.data, p.length, height == 1 ? p.slot : i, p.offset);
             else for (Size h = 0; h < rows; ++h) {
@@ -473,8 +515,8 @@ struct Tile {
                 // Grouping at most four heights ensures the first stage is full.
                 return specialize<half(first_tall), half(max_height)>(half(height), [&]<Size Rows> {
                     Stripe<Pack, Rows, lanes / 2, 2, 2> wave;
-                    wave.sweep(text.length, masks(2 * Rows, lanes / 2), {text.data});
-                    finish(result, texts, wave);
+                    wave.sweep(text.length, masks(2 * Rows, lanes / 2), {text.data}, acc);
+                    wave.finish(result, texts, group, count, first);
                 });
             }
         const Masks table = masks(height, lanes, cache);
@@ -484,7 +526,7 @@ struct Tile {
         for (const Word& text : texts)
             if (test && std::ranges::none_of(text.bytes(), [&](Byte c) { return c >= lo && c <= hi; })) {
                 for (Index i = 0; i < count; ++i) {
-                    const Word& p = at(group, first + i);
+                    const Word& p = wrapped(group, first + i);
                     result.put(text, p, std::max(p.length, text.length));
                 }
             } else if (native <= 2 && height >= first_triple && height < first_tall)
@@ -553,17 +595,7 @@ struct Tile {
                                    length, text.data + j, Dual ? texts[1].data + j : nullptr);
             j += length;
         }
-        finish(result, Dual ? texts : Words{&text, 1}, Columns<0, Dual>{state});
-    }
-
-    // Invert the mask lookup: a stream and its owner select the slot to read.
-    template<class S>
-    void finish(Triangle result, Words batch, const S& stripe) const {
-        for (Index t = 0; t < batch.size(); ++t)
-            for (Index i = 0; i < count; ++i) {
-                const Word& p = at(group, first + S::pattern(t, i));
-                result.put(batch[t], p, batch[t].length + stripe.score(S::Slots::at(t, i), p.length));
-            }
+        Columns<0, Dual>{state}.finish(result, Dual ? texts : Words{&text, 1}, group, count, first);
     }
 
     /// A word x^k settles its pairs by the number of occurrences of x in the other word.
@@ -708,44 +740,6 @@ namespace warps {
 using Bits = std::uint32_t;
 constexpr Index width = std::numeric_limits<Bits>::digits; // Pattern bytes per lane.
 
-/**
- * Advance one panel of the pattern along the text. The panel starts at pattern byte `start`.
- * Lane zero returns the sum of the vertical differences in the last column of the panel.
- */
-ALPAKA_FN_ACC ALPAKA_FN_INLINE int warp_panel(Acc auto const& acc, Word pattern, Word text, Index start = 0,
-                                               const Byte* input = nullptr, Byte* output = nullptr) {
-    constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>;
-    const Index lane = warp::getLaneIdx(acc);
-    using Value = Simd<Bits, 1>;
-    Stripe<Value, 1, 1, lanes, 1> wave;
-    const Index rows = pattern.length - start;
-    const Index first = start + std::min(wave.first(lane), rows);
-    auto masks = onAcc::declareSharedMdArray<Bits, uniqueId()>(acc, CVec<Index, lanes * 32>{});
-    // With pitch == lanes, lane k touches only bank k of shared memory.
-    const MatchRows<Bits, true> table{&masks[0], lanes};
-    for (Index i = 0; i < 32; ++i) table.base[i * lanes + lane] = 0;
-    table.add(pattern.data + first, wave.active(lane, rows), lane);
-
-    const Index last = std::min((rows - 1) / wave.height, Index{lanes - 1});
-    // Start the shuffle on send, before committing the column. Even frozen
-    // stages must participate while the final active stage drains.
-    auto receive = [&](Index t, Carry<Value> above) {
-        if (lane >= wave.stride) return above;
-        const Bits edge = input && t < text.length ? input[t] : 0;
-        return Carry<Value>{edge & 1, edge >> 1};
-    };
-    auto send = [&](Index t, Carry<Value> across) {
-        const auto shifted = across.map([&](Value v) { return warp::shflUp(acc, whole, v.x(), wave.stride); });
-        if (output && lane == lanes - 1 && t >= wave.lag(lane)) {
-            const auto out = across.last();
-            output[t - wave.lag(lane)] = Byte(out.nonpositive.x() | (out.negative.x() << 1));
-        }
-        return shifted;
-    };
-    wave.template sweep<1, 32>(text.length, table, {text.data}, lane, last, receive, send);
-    return warp_sum(acc, static_cast<int>(wave.score(lane, rows)));
-}
-
 /// A warp takes one pair in the prefix triangle and cross rectangle, or
 /// a column of the short triangle, one independent text per lane.
 struct Jobs {
@@ -788,18 +782,26 @@ struct Jobs {
         if (pattern.uniform || text.uniform)
             return count_run(acc, result, text.uniform ? text : pattern, text.uniform ? pattern : text);
 
+        // Each lane reads and writes its own bank. Only lane zero accesses
+        // the carry buffer, so panel changes need no shared-memory handoff.
+        auto masks = onAcc::declareSharedMdArray<Bits, uniqueId()>(acc, CVec<Index, lanes * 32>{});
+        const MatchRows<Bits, true> table{&masks[0], lanes};
         long score = text.length;
-        if (pattern.length <= panel) score += warp_panel(acc, pattern, text);
-        else {
-            // Alternate two buffers of packed horizontal differences, one byte per text column.
-            Byte* input = boundaries + 2 * Size{rank} * longest;
-            Byte* output = input + longest;
-            for (Index start = 0; start < pattern.length; start += panel) {
-                score += warp_panel(acc, pattern, text, start, start ? input : nullptr,
-                                    pattern.length - start > panel ? output : nullptr);
-                onAcc::syncBlockThreads(acc);
-                std::swap(input, output);
+        for (Index start = 0; start < pattern.length; start += panel) {
+            Stripe<Simd<Bits, 1>, 1, 1, lanes, 1> wave;
+            const Index rows = pattern.length - start;
+            const Index first = start + std::min(wave.first(lane), rows);
+            for (Index i = 0; i < 32; ++i) table.base[i * lanes + lane] = 0;
+            table.add(pattern.data + first, wave.active(lane, rows), lane);
+            const Index last = std::min((rows - 1) / wave.height, Index{lanes - 1});
+            // Keep the common single-panel loop free of boundary loads and stores.
+            if (pattern.length <= panel) wave.template sweep<1, 32>(text.length, table, {text.data}, acc, last);
+            else {
+                Byte* seam = boundaries + Size{rank} * longest;
+                wave.template sweep<1, 32, true>(text.length, table, {text.data}, acc, last,
+                                                 start ? seam : nullptr, rows > panel ? seam : nullptr);
             }
+            score += warp_sum(acc, static_cast<int>(wave.score(lane, rows)));
         }
         if (!lane) result.put(pattern, text, score);
     }
@@ -818,7 +820,7 @@ void schedule(auto& queue, std::span<Word> words, Index shorts, Index lanes, lon
     const Index prefix = words.size() - shorts;
     const Index blocks = pairs(prefix) + shorts * (prefix + 1);
     // Append panel scratch on the device. Only the input prefix is transferred.
-    const Size storage = bytes + 2 * pairs(tall) * longest;
+    const Size storage = bytes + pairs(tall) * longest;
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
     auto& copy = persistent(storage, [&](Size n) { return onHost::alloc<Byte>(queue.getDevice(), n); });
     auto& scores = persistent(count, [&](Size n) { return onHost::allocMapped<long>(queue, n); });

@@ -17,9 +17,13 @@ Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; eac
 thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
 `Stripe` uses those coordinates to select a mask, route the carry and read the final column.
 All placements look up masks by **text byte, pattern block and owner**.
-When each word is at most 64 bytes, the same `short_row` loop can advance several
+For patterns of at most 64 bytes, the same `short_row` loop can advance several
 patterns per CPU worker or several texts per warp. The CPU also uses this loop
 for short × long pairs; the GPU keeps those pairs on its cooperative wavefront.
+For staged patterns, `Stripe::forward` finds the preceding stage of the same
+owner. That means selecting a SIMD element on CPU and shuffling between threads
+on GPU. Across GPU panels, the last stage sends its edge back to lane zero,
+which can reuse one boundary buffer because its writes trail its reads.
 
 | Source lines | Shared algorithm | Shared setup | CPU only | GPU only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |

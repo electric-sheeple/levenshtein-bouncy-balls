@@ -244,6 +244,13 @@ void check_boundaries() {
     owners.front().append(192, 'c');
     check(owners);
 
+    // Four paired owners and one split stripe. The nested suffix lengths
+    // have 36 distinct differences, including the wrap to the first owner.
+    Words ring;
+    for (int n : {1, 2, 4, 8, 16, 32, 64, 128, 256})
+        ring.push_back(std::string(513 - n, 'a') + std::string(n, '\xff'));
+    check(ring);
+
     // A circular pack wraps, then a rectangle reads a prefix of the same masks.
     // Change the pattern alphabet between calls. The text range ends at byte 255
     // and is alternately disjoint from and overlapping the pattern range.
@@ -301,6 +308,11 @@ void check_boundaries() {
     std::string tall(2049, ' ');
     for (char& byte : tall) byte = static_cast<char>(1 + random() % 255);
     check({tall, "\xff" + tall, tall.substr(1) + "\x01", tall.substr(1024), ""});
+
+    // Two interior panels each read and overwrite the same boundary.
+    // Shift by one less than the warp width, then by one more.
+    const std::string four = tall + tall.substr(0, 1024);
+    check({four, four.substr(31) + four.substr(0, 31), four.substr(33) + four.substr(0, 33)});
 
     // Same upload size, but moving a byte across the panel threshold changes
     // which pairs need scratch. Then move the scratch boundary by one byte.
