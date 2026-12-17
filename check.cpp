@@ -179,6 +179,13 @@ void check_boundaries() {
         check({alternating, "c" + alternating.substr(1),
                std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
 
+    // Four and five blocks can advance three bytes at once. Exercise every
+    // remainder, then cross into the pruned scan with a nearly exact match.
+    for (int n : {193, 257, 321}) {
+        const auto prefix = alternating.substr(0, n - 1);
+        check({prefix + "x", "y" + prefix, prefix + "xy", "xy" + prefix + "z"});
+    }
+
     // Two circular owners share the masks for their overlapping pattern ranges.
     // Include a wraparound, an unpaired owner, unused lanes and the last partial section.
     for (const auto& [count, length] : {std::pair{9, 337}, {5, 383}, {3, 1024}}) {

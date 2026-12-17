@@ -363,7 +363,7 @@ constexpr unsigned lanes = native == 2 ? 4 : native;
 constexpr unsigned flat_packs = native == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
 constexpr Size bits = std::numeric_limits<Bits>::digits;
-constexpr Size max_height = 16;
+constexpr Size first_tall = 6, max_height = 16;
 constexpr Size blocks(Size length) { return divCeil(length, bits); }
 using Pack = Simd<Bits, lanes>;
 using State = Column<Pack>;
@@ -402,7 +402,7 @@ struct Tile {
     Masks masks(Size rows, Size width, Words* cache = nullptr) const {
         // For adjacent circular tiles, remember which group occupies this
         // worker's scratch. A shorter prefix can reuse the same row stride.
-        const bool keep = native == 2 && cache && height >= 6 && height <= max_height
+        const bool keep = native == 2 && cache && height >= first_tall && height <= max_height
                           && blocks(group.front().length) == rows && group.size() >= lanes && group.size() <= 4 * lanes;
         const bool hit = keep && cache->data() == group.data() && cache->size() >= group.size();
         if (cache && !hit) *cache = keep ? group : Words{};
@@ -478,25 +478,16 @@ struct Tile {
         }
     }
 
-    /// For dual circular owners, the second mask window starts one lane later.
-    template<Size Rows, Size Steps, bool Dual = false>
-    static void section(State* output, Masks table, const Byte* text, Size length, const Byte* other = nullptr) {
-        Stripe<Pack, Rows, Dual ? lanes / 2 : lanes> stripe;
-        std::copy_n(output, Rows, stripe.state.begin());
-        stripe.template sweep<Steps, 2>(length, table, {text, other});
-        std::copy_n(stripe.state.begin(), Rows, output);
-    }
-
     /// H = 0 selects a runtime loop; H = 1 packs independent short patterns.
     template<Size H>
     void scan(Triangle result, Words* cache) const {
         if constexpr (H == 1) return flat<flat_packs>(result, cache);
-        if constexpr (native >= 4 && lanes % 2 == 0 && H >= 6) {
+        if constexpr (native >= 4 && lanes % 2 == 0 && H >= first_tall) {
             if (count <= lanes / 2) {
                 // Two equal-length texts share all but one mask column.
                 if (native >= 8 && texts.size() == 2) {
                     const Tile both{texts, group, first, count + 1, height};
-                    return scan_text<H, true>(texts.front(), both.masks(H, lanes / 2 + 1), result);
+                    return columns<1, true>(texts.front(), both.masks(height, lanes / 2 + 1), result);
                 }
                 // Split a pattern across SIMD halves. In a group of at most
                 // four consecutive heights >= 6 the first stage is always full.
@@ -507,69 +498,86 @@ struct Tile {
                 return finish(result, text, [&](Index i, Size n) { return wave.score(i, n); });
             }
         }
-        const Masks table = masks(H ? H : height, lanes, cache);
-        // Amortize the range test over a batch of expensive scans. Disjoint
-        // alphabets admit no matches, so substitution plus length change is optimal.
-        const bool test = native == 2 && H >= 6 && texts.size() > 1;
+        const Masks table = masks(height, lanes, cache);
+        // Narrow workers overlap two columns, or three for an unpruned four- or five-block scan.
+        constexpr Size steps = native > 2 ? 1 : (H >= 4 && H < first_tall ? 3 : 2);
+        // For disjoint alphabets substitution plus length change is optimal.
+        const bool test = native == 2 && H >= first_tall && texts.size() > 1;
         const auto [lo, hi] = test ? alphabet(Side::patterns) : std::pair<Byte, Byte>{};
-        for (const Word& text : texts) {
-            if (test && std::ranges::none_of(text.bytes(), [&](Byte c) { return c >= lo && c <= hi; })) {
-                for (Size i = 0; i < count; ++i)
-                    result.put(text, pattern(i), std::max(text.length, pattern(i).length));
-            } else scan_text<H>(text, table, result);
-        }
+        for (const Word& text : texts)
+            if (test && std::ranges::none_of(text.bytes(), [&](Byte c) { return c >= lo && c <= hi; }))
+                finish(result, text, [&](Index, Size m) { return std::max<Size>(m, text.length) - text.length; });
+            else columns<steps>(text, table, result);
     }
 
-    template<bool Dual = false>
-    Size bounded(const Word& text, Masks table, std::span<State> state) const {
-        const Size rows = state.size();
-        Size j = 0;
-        // S(i,j) = i+j-distance(i,j). Passing through row i costs at least
-        // max(m-n+2j, n-m+2i) - S. Compare with max(m,n) in every lane.
+    // A fixed section owns its columns for the duration of the sweep.
+    // The fallback walks an arbitrary number of borrowed columns in place.
+    template<Size Rows, Size Steps, bool Dual>
+    static void section(std::span<State> out, Masks table, Size n, const Byte* text, const Byte* other) {
+        Stripe<Pack, Rows, Dual ? lanes / 2 : lanes> stripe;
+        if constexpr (Rows) std::copy_n(out.data(), Rows, stripe.state.begin());
+        else stripe.state = out;
+        stripe.template sweep<Rows ? Steps : 1, 2>(n, table, {text, other});
+        if constexpr (Rows) std::copy_n(stripe.state.begin(), Rows, out.data());
+    }
+
+    template<Size Steps, bool Dual = false>
+    void columns(const Word& text, Masks table, Triangle result) const {
+        static thread_local std::vector<State> storage;
+        storage.assign(height, State{});
+        std::span<State> state{storage};
+        // Only four- and five-block tiles can use three overlapping bytes.
+        // Entry zero is a one-byte sweep of any height (tall patterns and tails).
+        static constexpr auto by_height = []<Size... I>(CVec<Size, I...>) {
+            return std::array{&section<I, Steps, Dual>...};
+        }(iotaCVec<Size, Steps == 3 ? first_tall : max_height + 1>());
+        const bool prune = Dual || (native <= 2 && height >= first_tall && height <= max_height);
         const Size n = text.length;
         // The circular window is sorted longest first, with at most one wrap.
         const bool wraps = first + count > group.size();
         const Size shortest = (wraps ? group.back() : pattern(count - 1)).length;
         const Size longest = (wraps ? group.front() : pattern(0)).length;
-        const Size top = n + n - std::min(n, shortest);
-        const Size bottom = longest + longest - std::min(n, longest);
-        constexpr Size steps = Dual ? 1 : 2, interval = Dual ? 48 : 20;
+        // A pattern of length m starts with a cost cap of max(m,n). Lower
+        // every lane's cap by the same amount, preserving the initial spread.
+        const Size base = std::max(n, shortest);
+        const Size spread = std::max(n, longest) - base;
         std::array<Size, lanes> saved{};
-        Size first_block = 0, end = 0, improvement = 0;
-        const Size gap = shortest - std::min(shortest, n);
-        while (n - j >= steps) {
-            const Size length = std::min(n - j, interval) / steps * steps;
-            auto edge = saved;
-            // A completion via row i costs at most max(m+j, n+i) - S(i,j).
-            // Probe a full block near the final diagonal. Use the smallest
-            // saving over the pack. In the wide two-text scan the probe costs
-            // more than it saves, so retain the original upper bound there.
-            const Size probe = Dual ? 0 : std::min(shortest / bits, (j + gap + bits / 2) / bits);
-            for (Size h = first_block; h < end; ++h) {
-                if (end == rows && h >= std::max(first_block + 1, probe)) break;
-                for (Size i = 0; i < lanes; ++i)
-                    edge[i] += bits - state[h].sum(i, ~Bits{});
-                if (h + 1 == probe) {
-                    const Size least = std::ranges::min(edge);
-                    const Size via = std::max(j + gap, probe * bits) - gap;
-                    if (least > via) improvement = std::max(improvement, least - via);
+        Size first_block = 0, end = prune ? 0 : height, cap = base;
+        const Size interval = prune ? (Dual ? 48 : 20) : n;
+        for (Size j = 0; j < n;) {
+            const bool tail = height > max_height || n - j < Steps;
+            const Size length = tail ? n - j : std::min(n - j, interval) / Steps * Steps;
+            if (prune && !tail) {
+                auto edge = saved;
+                // S(i,j) = i+j-distance(i,j). Completing through row i costs at
+                // most max(m+j, n+i) - S. Only narrow scans pay for a diagonal probe.
+                const Size probe = Dual ? 0 : std::min(shortest / bits, (base - n + j + bits / 2) / bits);
+                for (Size h = first_block; h < end; ++h) {
+                    for (Size i = 0; i < lanes; ++i)
+                        edge[i] += bits - state[h].sum(i, ~Bits{});
+                    if (h + 1 == probe)
+                        cap = std::min(cap, std::max(base + j, n + probe * bits) - std::ranges::min(edge));
+                    // A completion costs at least max(m-n+2j, n-m+2i) - S.
+                    if (h == first_block && h + 1 < height && 2 * j > n + cap - shortest + std::ranges::max(edge)) {
+                        saved = edge;
+                        ++first_block;
+                    } else if (end == height && h + 1 >= probe) break;
                 }
-                if (h == first_block && h + 1 < rows && 2 * j + improvement > top + std::ranges::max(edge)) {
-                    saved = edge;
-                    ++first_block;
-                }
+                // During the next interval S can increase by at most two per byte.
+                const Size bottom = longest + spread + cap - n + std::ranges::max(edge);
+                end = std::clamp(blocks(length + bottom / 2), end, height);
             }
-            // During the next interval S can increase by at most two per byte.
-            end = std::clamp(blocks(length + (bottom - improvement + std::ranges::max(edge)) / 2), end, rows);
-            static constexpr auto by_height = []<Size... I>(CVec<Size, I...>) {
-                return std::array{&section<I + 1, steps, Dual>...};
-            }(iotaCVec<Size, max_height>());
-            const auto run = by_height[end - first_block - 1];
-            run(state.data() + first_block, table.shifted(first_block * table.width), text.data + j,
-                length, Dual ? texts[1].data + j : nullptr);
+            // The final partial step uses the full column, including retired rows.
+            const Size start = tail ? 0 : first_block;
+            const auto part = tail ? state : state.subspan(start, end - start);
+            by_height[tail ? 0 : part.size()](part, table.shifted(start * table.width), length,
+                                              text.data + j, Dual ? texts[1].data + j : nullptr);
             j += length;
         }
-        return j;
+        for (Index t = 0; t < (Dual ? 2 : 1); ++t)
+            finish(result, t ? texts[1] : text, [&](Index i, Size n) {
+                return delta(state.data(), n, Streams<Dual>::at(t, i));
+            }, t);
     }
 
     /// Consecutive circular owners have pattern windows one position apart.
@@ -578,25 +586,6 @@ struct Tile {
             const Word& p = pattern(stream + i);
             result.put(text, p, text.length + score(i, p.length));
         }
-    }
-
-    template<Size H, bool Dual = false>
-    void scan_text(const Word& text, Masks table, Triangle result) const {
-        std::conditional_t<H == 0, std::vector<State>, std::array<State, H>> state;
-        if constexpr (!H) state.resize(height);
-        Size j = 0;
-        if constexpr (Dual || (H >= 6 && native <= 2)) j = bounded<Dual>(text, table, state);
-        else if constexpr (H > 0) {
-            constexpr Size stride = native > 2 ? 1 : H <= 3 ? 2 : 3;
-            j = text.length / stride * stride;
-            section<H, stride>(state.data(), table, text.data, j);
-        }
-        if (!Dual && j < text.length)
-            Stripe<Pack, 0>{state}.sweep(text.length - j, table, {text.data + j});
-        for (Index t = 0; t < (Dual ? 2 : 1); ++t)
-            finish(result, t ? texts[1] : text, [&](Index i, Size n) {
-                return delta(state.data(), n, Streams<Dual>::at(t, i));
-            }, t);
     }
 
     /// A word x^k settles its pairs by the number of occurrences of x in the other word.
@@ -648,23 +637,32 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
 
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
-    // Bound a tile by text bytes, but keep a pair for small packs when possible.
-    // A zero budget puts each text of a partial rectangle in a separate tile.
-    auto enqueue = [&](Tile tile, Size budget) {
-        for (Words batch = tile.texts; !batch.empty();) {
+    // Split one axis of a tile. For runs, give wide workers separate result
+    // rows; otherwise reuse one histogram per text. All other tiles have a
+    // byte budget, with zero meaning one text for a partial rectangle.
+    auto enqueue = [&](Tile tile, Size budget = 0) {
+        const bool by_run = !tile.height && native >= 8 && concurrency > 1;
+        Words& axis = by_run ? tile.group : tile.texts;
+        for (Words batch = axis; !batch.empty();) {
             Size n = 1, bytes = batch.front().length;
-            while (n < batch.size() && bytes + batch[n].length <= budget) bytes += batch[n++].length;
+            if (!tile.height) n = std::min<Size>(batch.size(), by_run ? 3 : 4);
+            else while (n < batch.size() && bytes + batch[n].length <= budget) bytes += batch[n++].length;
             if (tile.height == 1 && tile.count <= 2 * lanes && n == 1 && pairable(batch)) ++n;
-            tile.texts = batch.first(n);
+            axis = batch.first(n);
             tiles.push_back(tile);
             batch = batch.subspan(n);
         }
     };
-    auto rectangle = [&](Words patterns, Words batch) {
-        for (Size first = 0; first < patterns.size(); first += lanes) {
-            const Size count = std::min<Size>(lanes, patterns.size() - first);
-            const Tile tile{batch, patterns, first, count, blocks(patterns[first].length)};
-            enqueue(tile, count == lanes ? rectangle_budget : 0);
+    // A row starts at zero between groups, or immediately after a circular
+    // owner within one group. Keep rank + 1 unwrapped: even the last
+    // circular owner (start == size) has an explicit, indivisible text batch.
+    auto row = [&](Words patterns, Words batch, Size total, Size start = 0) {
+        for (Size k = 0; k < total; k += lanes) {
+            const Size first = start ? (start + k) % patterns.size() : k;
+            const Size count = std::min<Size>(lanes, total - k);
+            const Size tallest = first + count <= patterns.size() ? first : 0;
+            const Size budget = start ? ~Size{} : (count == lanes ? rectangle_budget : 0);
+            enqueue({batch, patterns, first, count, blocks(patterns[tallest].length)}, budget);
         }
     };
 
@@ -673,7 +671,7 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
     std::vector<Words> groups;
     while (!rest.empty() && rest.front().length > bits) {
         const Size height = blocks(rest.front().length);
-        const Size lower = height <= 5 ? 2 : std::max<Size>(6, height - 3);
+        const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
         Size n = 1;
         while (n < rest.size() && blocks(rest[n].length) >= lower) ++n;
         const Words group = rest.first(n);
@@ -682,23 +680,18 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
         // count. Turn the remaining rectangle round instead of scanning a near-empty pack.
         for (Words longer : groups) {
             const Size full = longer.size() / lanes * lanes;
-            rectangle(longer.first(full), group);
-            rectangle(group, longer.subspan(full));
+            row(longer.first(full), group, full);
+            row(group, longer.subspan(full), n);
         }
         groups.push_back(group);
         // For an odd group each owner has the same number of pairs. Two adjacent
         // half packs can advance together if all columns have the same height and length.
-        const bool pair = native >= 8 && n % 2 != 0 && n <= lanes + 1 && height >= 6 && height <= max_height
+        const bool pair = native >= 8 && n % 2 != 0 && n <= lanes + 1 && height >= first_tall && height <= max_height
                           && group.front().length == group.back().length;
         for (Size rank = 0; rank < n; rank += pair ? 2 : 1) {
             const Size batch = pair && rank + 1 < n ? 2 : 1;
             const Size total = (n - 1) / 2 + (n % 2 == 0 && rank < n / 2);
-            for (Size k = 0; k < total; k += lanes) {
-                const Size first = (rank + 1 + k) % n;
-                const Size length = std::min<Size>(lanes, total - k);
-                const Size tallest = first + length <= n ? first : 0;
-                tiles.push_back({group.subspan(rank, batch), group, first, length, blocks(group[tallest].length)});
-            }
+            row(group, group.subspan(rank, batch), total, rank + 1);
         }
     }
 
@@ -706,19 +699,17 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
     // Reuse the layout for all texts. Each text owns only pairs with later patterns.
     while (!rest.empty()) {
         std::array<Byte, flat_packs * lanes> next{};
-        Size used = 0;
         // Each non-run has at least two bytes. No lane can fit more of them.
         constexpr Size per_lane = (bits + 2) / (2 + 2);
         auto candidates = rest.first(std::min(rest.size(), next.size() * per_lane));
         for (Word& p : candidates) {
-            Size k = 0;
-            while (k < used && next[k] + p.length > bits) ++k;
-            if (k == next.size()) { p.offset = bits; continue; }
-            p.slot = k;
-            p.offset = next[k];
-            next[k] += p.length + 2; // Two guard rows, unless this is the last pattern in the lane.
-            used = std::max(used, k + 1);
+            const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
+            if (slot == next.end()) { p.offset = bits; continue; }
+            p.slot = slot - next.begin();
+            p.offset = std::exchange(*slot, *slot + p.length + 2); // Leave two guard rows.
         }
+        // First fit uses a contiguous prefix: zero marks the first unused slot.
+        const Size used = std::ranges::find(next, Byte{}) - next.begin();
         auto spill = std::ranges::stable_partition(candidates, [](const Word& p) { return p.offset < bits; });
         const Words patterns{candidates.begin(), spill.begin()};
         rest = rest.subspan(patterns.size());
@@ -728,14 +719,7 @@ void schedule(std::span<Word> words, std::span<Word> rest, Size concurrency, aut
         enqueue({texts.first(end), patterns, 0, used, 1}, concurrency == 1 ? ~Size{} : limit);
     }
     const Words runs = Words{words}.first(words.size() - texts.size());
-    // Give each wide worker separate result rows. Otherwise, batch by text for histogram reuse.
-    const bool by_run = native >= 8 && concurrency > 1;
-    const Words axis = by_run ? runs : Words{words};
-    const Size batch = by_run ? 3 : 4;
-    for (Size i = 0; !runs.empty() && i < axis.size(); i += batch) {
-        const Words part = axis.subspan(i, std::min(batch, axis.size() - i));
-        tiles.push_back(by_run ? Tile{words, part, 0, 0, 0} : Tile{part, runs, 0, 0, 0});
-    }
+    if (!runs.empty()) enqueue({words, runs, 0, 0, 0});
 
     const Size workers = std::min<Size>(tiles.size(), concurrency);
     // A group of similar tiles can straddle two waves. Reverse alternate waves
