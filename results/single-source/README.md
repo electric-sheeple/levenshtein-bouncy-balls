@@ -1,5 +1,8 @@
 # Single-source comparison
 
+[How much time does each device-specific optimization save?](frontier/) D3 tests 36 changes
+and combinations against the same source, including inputs where the trade-off reverses.
+
 [Run medians](compare.tsv) for the **baseline** (`git show 54b8b32:levenshtein.cpp`), SHA-256
 `fc104686922af398f31b9de3f84284ae3c1946bf9966e07f565f744bf6f44047`.
 Each number in the [summary](../../README.md#one-source-three-execution-modes) is the median of five rounds.
