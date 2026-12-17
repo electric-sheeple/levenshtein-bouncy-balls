@@ -261,6 +261,15 @@ void check_boundaries() {
     std::reverse(bands.begin(), bands.end());
     check(bands);
 
+    // A lone tall text faces 19 shorter patterns. Its last suffix pack
+    // crosses a diagonal group boundary at both four and eight lanes.
+    Words suffix{std::string(384, 'a') + "b"};
+    for (int i = 0; i < 19; ++i) {
+        const int n = i < 4 ? 320 : i < 13 ? 129 : 65;
+        suffix.push_back(std::string(n - i - 1, 'a') + std::string(i + 1, '\xff'));
+    }
+    check(suffix);
+
     // A circular pack wraps, then a rectangle reads a prefix of the same masks.
     // Change the pattern alphabet between calls. The text range ends at byte 255
     // and is alternately disjoint from and overlapping the pattern range.
