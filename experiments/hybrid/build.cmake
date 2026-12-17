@@ -19,6 +19,15 @@ endforeach()
 add_library(levenshtein STATIC experiments/hybrid/entries.cpp)
 target_link_libraries(levenshtein PRIVATE host_part cuda_part)
 
+# Only the wrapper needs rebuilding when a tuner changes the crossover.
+set(LEV_HYBRID_MIN_WORDS "" CACHE STRING "Use the three-way split from this list size (empty: original split)")
+if(NOT LEV_HYBRID_MIN_WORDS STREQUAL "")
+    if(NOT LEV_HYBRID_MIN_WORDS MATCHES "^(0|[1-9][0-9]*)$" OR LEV_HYBRID_MIN_WORDS GREATER 65536)
+        message(FATAL_ERROR "LEV_HYBRID_MIN_WORDS must be empty or an integer from 0 to 65536")
+    endif()
+    target_compile_definitions(levenshtein PRIVATE LEV_HYBRID_MIN_WORDS=${LEV_HYBRID_MIN_WORDS})
+endif()
+
 # One binary compares the split with each individual backend and the same
 # split run without overlap. Every entry uses the same two solver objects.
 set(hybrid_final distances)

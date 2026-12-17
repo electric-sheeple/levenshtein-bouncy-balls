@@ -97,7 +97,12 @@ done
 
 `three-way` and `one-queue` give CUDA exactly the same pairs. Only `three-way`
 separates the CPU work by core class. With a team other than 20 both use one
-queue. `final` retains the original hybrid split. [GB10 results](../results/hybrid/#three-way-partition).
+queue. [GB10 results](../results/hybrid/#three-way-partition).
+
+By default, `final` and `check` use the original hybrid split. To try a crossover,
+configure with e.g. `-DLEV_HYBRID_MIN_WORDS=128`: lists of **128 words or more**
+use `three-way`. This does not change the OpenMP team or the fixed comparison
+entries. Only the wrapper needs recompiling. Set the value to empty to reset it.
 
 ## Runtime selection
 
