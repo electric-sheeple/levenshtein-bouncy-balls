@@ -27,12 +27,13 @@ void dispatch(std::span<const Item> input, unsigned prefix, unsigned covered, un
 
     // Keep the usual padded upload. The two executors fill disjoint slots
     // of one mapped array in original input order; schedule joins and copies once.
-    warps::schedule(queue, words, prefix, lanes, {count, output}, [&](Index blocks, auto jobs, long* mapped) {
+    const auto work = PairDomain::split({covered, static_cast<Index>(words.size())}, prefix);
+    warps::schedule(queue, words, work, lanes, {count, output}, [&](Index blocks, auto jobs, long* mapped) {
         queue.enqueue(onHost::ThreadSpec{Vec{blocks}, Vec{lanes}, executor},
                       KernelBundle{jobs, Triangle{count, mapped}, covered});
         if (!overlap) onHost::wait(queue);
         team(mapped);
-    }, covered);
+    });
 }
 #else
 static_assert(host);
@@ -55,9 +56,10 @@ struct Clusters {
 enum class Split { original, oneQueue, threeWay };
 
 static distances_result_t* list(char** input, int count, unsigned threshold, bool overlap, Split split) {
-    return calculate(input, count, [&](Words words, std::span<Word> ranked, Index prefix, Size workers,
+    return calculate(input, count, [&](Words words, std::span<Word> ranked, PairDomain work, Size workers,
                                        auto launch, Triangle result) {
-        const auto longs = ranked.first(prefix);
+        const auto longs = work.columns.slice(ranked);
+        const Index prefix = work.columns.end;
         const auto first = std::ranges::partition_point(longs, [=](const Word& w) { return w.length > threshold; });
         Index covered = first - longs.begin();
         Index end = ranked.size();
@@ -71,16 +73,17 @@ static distances_result_t* list(char** input, int count, unsigned threshold, boo
             end -= std::min(end - prefix, small ? circle - 1 : end * 3 / 5);
         }
         constexpr Index panel = 32 * warps::width; // One CUDA warp, including space for drain ticks.
-        if (end < 2 || covered == end
+        const Band device{covered, end};
+        if (!device.count()
             || ranked.front().length > std::numeric_limits<Index>::max() - panel)
-            return packs::schedule(words, ranked, prefix, workers, launch);
+            return packs::schedule(words, ranked, work, workers, launch);
 
         std::vector<Item> items;
         items.reserve(end);
         for (auto w : ranked.first(end)) items.push_back({w.data, static_cast<Index>(w.length), w.index});
         dispatch(items, prefix, covered, result.count, result.distances, overlap, [&](long* mapped) {
             if (covered < 2 && words.size() == end) return;
-            packs::schedule(words, ranked, covered, workers, [&](Size blocks, packs::Jobs jobs) {
+            packs::schedule(words, ranked, work.without(device), workers, [&](Size blocks, packs::Jobs jobs) {
                 constexpr Size big = Clusters::big;
                 if (split != Split::threeWay || workers != 2 * big) return launch(blocks, jobs, mapped);
 
@@ -95,7 +98,7 @@ static distances_result_t* list(char** input, int count, unsigned threshold, boo
                 *jobs.next = big;
                 jobs.tiles = tiles.first(tiles.size() - light.size());
                 launch(workers, Clusters{jobs, {light, &next}}, mapped);
-            }, end - covered);
+            });
         });
     });
 }
