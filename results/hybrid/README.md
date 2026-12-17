@@ -37,3 +37,47 @@ built single-backend controls instead. In those builds `final` runs only the nam
 backend and `previous` uses the solver from `b7d9a13`. OpenMP uses the same
 affinity as the hybrid: CPUs 5–9,15–19 for 10 workers; 15–19,5–9,10–14,0–4
 in that order for 20. Standalone CUDA and serial use CPU 15 and 18 respectively.
+
+## Three-way partition
+
+The original split works best here on 72 words. With more long pairs, **move the
+dense long triangle back to CUDA** and let the CPU pack short patterns instead.
+On 288 words this change alone took the 20-core hybrid from 212.6 to 124.0 µs.
+The standalone GPU took 196.8 µs and the standalone 20-core CPU took 372.9 µs.
+Separating the CPU queues helped most when we reduced the number of tall words.
+
+Exploratory µs per list, **words / same-length random letters**. Every column uses
+CUDA. The first is the original split with all 20 cores. The other three give
+CUDA identical work, varying CPU resources and scheduling only.
+
+| List | Original, 20 | New, 10 X925 | New, 20 shared queue | New, 20 separate queues |
+| --- | ---: | ---: | ---: | ---: |
+| 72 | 24.7 / 24.6 | 26.0 / 25.6 | 24.9 / 25.2 | 25.4 / 25.6 |
+| 144 | 55.3 / 60.3 | 44.6 / 51.1 | 43.7 / 52.8 | 43.9 / 49.8 |
+| 216 | 131.4 / 132.8 | 82.9 / 100.9 | 77.5 / 92.7 | 77.1 / 90.1 |
+| 288 | 212.6 / 213.8 | 141.4 / 175.1 | 124.0 / 151.8 | 122.3 / 151.1 |
+| 288, more medium words | 140.4 / 208.9 | 116.6 / 137.8 | 94.4 / 122.4 | 82.6 / 118.0 |
+
+The original **10-core** split took 23.9 / 24.4 µs on 72 words in this batch.
+The [larger lists](inputs.py) concatenate distinct alphabet permutations of the
+original, preserving lengths and uniform words. The medium variant truncates
+27 of the 36 longest words from 750 to 250 bytes. The 216-word list was held
+back from tuning.
+
+- **Placement:** remove uniform words for CPU counting. If 2–9 remaining words
+  exceed 320 bytes and at most 18 exceed 64, keep that tall triangle and up to
+  eight shortest short rows on CPU. Otherwise keep just the shortest rows,
+  at most 60% of the nonuniform words. Only words up to 64 bytes qualify as
+  short. Each such row owns all earlier partners. CUDA takes the complement.
+- **Scheduling:** the X925s take tall pairs and packed strips starting on a
+  text longer than 64 bytes. The A725s take short texts and counts. The X925s
+  can help drain the second queue, not vice versa. A separate trace on the
+  72 words found all 20 cores active: 164 pairs on X925s, 1,725 on A725s
+  (including 1,521 cheap counts), and 667 left for CUDA.
+
+[Build and affinity](../../experiments/README.md#three-way-gb10-comparison) ·
+[Run medians](three-way.tsv). Same timing method as above, two rounds per hybrid
+configuration. `three-way-control` repeats `three-way`; at 10 workers the latter
+falls back to `one-queue`. Separate single-backend checks ran once against
+`previous` (`08e9739`). Treat small differences as inconclusive: even the
+unchanged 20-core `final` on medium words varied from 136.1 to 144.6 µs.

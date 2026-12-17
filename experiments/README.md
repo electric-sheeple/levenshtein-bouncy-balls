@@ -79,6 +79,26 @@ give the CPU just the uniform pairs or lower the length threshold. `omp` and
 `cuda` each solve the whole list. See [measurements and limitations](../results/hybrid/).
 Omit `LEV_COMPARE` in a fresh build directory to build just the hybrid checker (`check`).
 
+### Three-way GB10 comparison
+
+Use the same configure command in a fresh `build/three-way` directory, replacing
+the comparison list with `-DLEV_COMPARE='three-way;one-queue;final;omp;cuda'`.
+Put the ten X925s first, then the ten A725s. The ordering matters for speed, not correctness.
+
+```bash
+cmake --build build/three-way -j4
+python3 results/hybrid/inputs.py build/three-way/lists
+export OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PROC_BIND=close
+export OMP_PLACES='{15},{16},{17},{18},{19},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{0},{1},{2},{3},{4}'
+for list in third_party/languages/levenshtein/levenshtein-words.txt build/three-way/lists/*.txt; do
+    taskset -c 0-19 build/three-way/bin/compare "$list"
+done
+```
+
+`three-way` and `one-queue` give CUDA exactly the same pairs. Only `three-way`
+separates the CPU work by core class. With a team other than 20 both use one
+queue. `final` retains the original hybrid split. [GB10 results](../results/hybrid/#three-way-partition).
+
 ## Runtime selection
 
 `-DLEV_EXPERIMENT=runtime` builds the [dispatcher](runtime/dispatcher.cpp) by [@psychocoderHPC] and all
