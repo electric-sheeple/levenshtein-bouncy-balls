@@ -53,7 +53,7 @@ struct FreeResult {
 };
 
 /// Check every distance in input order. Return the sum of the distances.
-long check(Words words) {
+long check_in_place(Words& words) {
     std::vector<char*> pointers;
     for (auto& word : words) pointers.push_back(word.data());
     const std::unique_ptr<distances_result_t, FreeResult> result{
@@ -75,6 +75,8 @@ long check(Words words) {
     if (result->count != index) throw std::runtime_error("Incorrect pair count.");
     return sum;
 }
+
+long check(Words words) { return check_in_place(words); }
 
 void check_boundaries() {
     check({});
@@ -257,7 +259,12 @@ void check_boundaries() {
     Words ring;
     for (int n : {1, 2, 4, 8, 16, 32, 64, 128, 256})
         ring.push_back(std::string(513 - n, 'a') + std::string(n, '\xff'));
-    check(ring);
+    check_in_place(ring);
+    // Keep every address and length, but replace bits on both sides of
+    // a block boundary. Only scratch capacity may survive the call.
+    for (std::size_t i = 0; i < ring.size(); ++i)
+        ring[i][63 + i % 2] = static_cast<char>(128 + i);
+    check_in_place(ring);
 
     // A full and a partial height group precede 18 patterns: one past the
     // eight-lane circle limit, or two full four-lane circles.
