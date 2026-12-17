@@ -347,6 +347,19 @@ struct Schedule {
     unsigned unroll = 1;
 };
 
+// A rectangle is a slice of the pattern masks crossed with one or two
+// text intervals. Moving right shifts the text; moving down shifts the masks.
+template<class Masks>
+struct Fragment {
+    Masks table;
+    Length length;
+    std::array<const Byte*, 2> text;
+
+    Fragment section(Size block, Size j, Size n) const {
+        return {table.shifted(block * table.width), n, {text[0] + j, text[1] ? text[1] + j : nullptr}};
+    }
+};
+
 // An optional link between panels. Its presence selects the cyclic shuffle.
 struct Seam {
     const Byte* input;
@@ -433,36 +446,66 @@ struct Stripe {
         }).last();
     }
 
-    // Finish a partial tick with a one-byte sweep over the same state.
-    // Only the last block crosses lanes.
-    template<class Worker = std::nullptr_t, class Link = std::nullptr_t>
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void sweep(Length length, auto table, std::array<const Byte*, 2> text,
-                                                  const Worker& acc = {}, Index last = stages - 1, Link seam = {}) {
-        constexpr unsigned factor = pace.unroll;
+    // Horizontal differences enter at the top. With no preceding panel
+    // the top edge is +1 (zero bits); later stages consume delayed carries.
+    template<class Link>
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> top(Index lane, Length t, Length length, Link seam) const {
+        Bits edge = 0;
+        if constexpr (!std::is_null_pointer_v<Link>)
+            if (!lane && seam.input && t < length) edge = seam.input[t];
+        // Selecting each bit separately matters in the unrolled CUDA loop.
+        auto inject = [&](V v, Bits bit) ALPAKA_LAMBDA_INLINE { return !local && !lane ? V::fill(bit) : v; };
+        return {inject(tail.front().nonpositive, edge & 1), inject(tail.front().negative, edge >> 1)};
+    }
+
+    // Only the last block crosses lanes. A cyclic shuffle also brings the
+    // bottom edge to lane zero, which reads the seam ahead of its writes.
+    template<class Link>
+    ALPAKA_FN_ACC ALPAKA_FN_INLINE void bottom(Acc auto const& acc, Index lane, Length t, Length drain,
+                                              Carry<V> across, Link seam) {
         constexpr bool wrap = !std::is_null_pointer_v<Link>;
         static_assert(!wrap || !local);
-        if constexpr (!local) static_assert(shape.workers == lanes_of<Worker>);
-        Index lane = 0;
-        if constexpr (pace.delay) lane = Local::at(warp::getLaneIdx(acc), 0);
-        const Length drain = last * pace.delay;
-        const Length skew = local ? drain : lag(lane);
-        if constexpr (pace.delay)
-            tail.fill({V([&](Index i) ALPAKA_LAMBDA_INLINE { return Bits(lane + i >= owners); }), V{}});
-        auto tick = [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
-            std::array<Carry<V>, pace.bytes> carry{};
-            // The queue holds incoming edges. Only a warp can start
-            // below the top row; lane zero then reads the previous panel.
-            if constexpr (pace.delay) {
-                Bits edge = 0;
-                if constexpr (wrap)
-                    if (!lane && seam.input && t < length) edge = seam.input[t];
-                // Select each bit separately: branching on the whole carry
-                // slows the unrolled CUDA loop on GB10.
-                auto inject = [&](V v, Bits top) ALPAKA_LAMBDA_INLINE {
-                    return !local && !lane ? V::fill(top) : v;
-                };
-                carry[0] = {inject(tail.front().nonpositive, edge & 1), inject(tail.front().negative, edge >> 1)};
+        for (Size j = 1; j < pace.delay; ++j) tail[j - 1] = tail[j];
+        tail.back() = forward<wrap>(acc, lane, across);
+        if constexpr (wrap)
+            if (!lane && seam.output && t >= drain) {
+                const auto out = tail.back();
+                seam.output[t - drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
             }
+    }
+
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void clock(Length length, Length drain, Index lane, auto tick) {
+        constexpr unsigned factor = pace.unroll;
+        const Length skew = local ? drain : lag(lane);
+        // Full groups need no per-lane commit test. Frozen lanes still shuffle through the drain.
+        Length t = 0;
+        if constexpr (!local && factor > 1) {
+            for (; t + factor <= length; t += factor) {
+                #pragma unroll
+                for (unsigned i = 0; i < factor; ++i) tick(t + i, true);
+            }
+        }
+        #pragma unroll factor
+        for (; t < length + drain; t += pace.bytes) tick(t, t < length + skew);
+    }
+
+    // Advance a rectangle: state is its left edge on entry and right edge
+    // on return. A section keeps that edge for its successor; a panel can
+    // also pass its bottom edge to the next panel through a seam.
+    template<class Masks, class Worker = std::nullptr_t, class Link = std::nullptr_t>
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void sweep(Fragment<Masks> part, const Worker& acc = {},
+                                                  Index last = stages - 1, Link seam = {}) {
+        if constexpr (!local) static_assert(shape.workers == lanes_of<Worker>);
+        const auto& [table, length, text] = part;
+        const Length drain = last * pace.delay;
+        Index lane = 0;
+        if constexpr (pace.delay) {
+            lane = Local::at(warp::getLaneIdx(acc), 0);
+            tail.fill({V([&](Index i) ALPAKA_LAMBDA_INLINE { return Bits(lane + i >= owners); }), V{}});
+        }
+        clock(length, drain, lane, [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
+            std::array<Carry<V>, pace.bytes> carry{};
+            if constexpr (pace.delay) carry[0] = top(lane, t, length, seam);
             auto block = [&](Size i) ALPAKA_LAMBDA_INLINE {
                 // For a horizontal row, load live and match bits from the same
                 // slots. A vertical stack instead advances the block address.
@@ -476,19 +519,8 @@ struct Stripe {
                         return table.get(text[pos.stream][j], pos.block(i), pos.slot());
                     });
                     const auto across = state[i].edge(match, carry[k], live);
-                    if constexpr (pace.delay) {
-                        if (i + 1 == blocks) {
-                            for (Size j = 1; j < pace.delay; ++j) tail[j - 1] = tail[j];
-                            tail.back() = forward<wrap>(acc, lane, across);
-                            // The last stage wraps to the first. Only the first worker
-                            // touches the seam, always reading ahead of its writes.
-                            if constexpr (wrap)
-                                if (!lane && seam.output && t >= drain) {
-                                    const auto out = tail.back();
-                                    seam.output[t - drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
-                                }
-                        }
-                    }
+                    if constexpr (pace.delay)
+                        if (i + 1 == blocks) bottom(acc, lane, t, drain, across, seam);
                     if (commit) state[i].advance(match, carry[k], across);
                     if constexpr (!packed) carry[k] = across.last();
                 }
@@ -497,17 +529,7 @@ struct Stripe {
                 alpaka::apply([&](auto... h) ALPAKA_LAMBDA_INLINE { (block(h), ...); }, iotaCVec<Size, blocks>());
             else
                 for (Size h = 0; h < state.size(); ++h) block(h);
-        };
-        // Full groups need no per-lane commit test. Frozen lanes still shuffle through the drain.
-        Length t = 0;
-        if constexpr (!local && factor > 1) {
-            for (; t + factor <= length; t += factor) {
-                #pragma unroll
-                for (unsigned i = 0; i < factor; ++i) tick(t + i, true);
-            }
-        }
-        #pragma unroll factor
-        for (; t < length + drain; t += pace.bytes) tick(t, t < length + skew);
+        });
     }
 
     // Invert the mask lookup: a pattern segment names its owner and bit
@@ -545,9 +567,10 @@ struct Stripe {
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, count, patterns, used, start);
             const Index last = std::min<Length>((rows - 1) / height, stages - 1);
-            if (extent <= capacity) wave.sweep(text.length, table, {text.data}, acc, last);
+            const Fragment part{table, text.length, {text.data}};
+            if (extent <= capacity) wave.sweep(part, acc, last);
             else if constexpr (!local)
-                wave.sweep(text.length, table, {text.data}, acc, last,
+                wave.sweep(part, acc, last,
                            Seam{.input = start ? buffer : nullptr, .output = rows > capacity ? buffer : nullptr});
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[i];
@@ -603,7 +626,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle resu
         specialize<1, 2>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
             Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = 2}> stripe;
             const Byte* other = N == 2 ? texts[i + stride].data : nullptr;
-            stripe.sweep(texts[i].length, table, {texts[i].data, other});
+            stripe.sweep(Fragment{table, texts[i].length, {texts[i].data, other}});
             stripe.finish(result, texts.subspan(i), {patterns}, patterns.size(), stride);
         });
         i += n * stride;
@@ -744,7 +767,7 @@ struct Tile {
         // multiples of the active tick width (48 × 1 or 10 × 2 bytes).
         const Size stop = height > max_height ? 0 : n - n % Steps;
         const Size interval = prune ? (Dual ? 48 : 20) : stop;
-        auto input = [&](Size j) { return std::array{text.data + j, Dual ? texts[1].data + j : nullptr}; };
+        const Fragment input{table, n, {text.data, Dual ? texts[1].data : nullptr}};
         for (Size j = 0; j < stop;) {
             const Size length = std::min(stop - j, interval);
             if (prune) {
@@ -778,14 +801,14 @@ struct Tile {
             specialize<low, high>(end - begin, [&]<Size Rows>() __attribute__((noinline)) {
                 Columns<Rows, Dual, Steps> part;
                 std::copy_n(state.data() + begin, Rows, part.state.begin());
-                part.sweep(length, table.shifted(begin * table.width), input(j));
+                part.sweep(input.section(begin, j, length));
                 std::copy_n(part.state.begin(), Rows, state.data() + begin);
             });
             j += length;
         }
         // The same one-byte sweep handles leftover bytes and arbitrary heights.
         Columns<0, Dual> whole{state};
-        if (stop < n) whole.sweep(n - stop, table, input(stop));
+        if (stop < n) whole.sweep(input.section(0, stop, n - stop));
         whole.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
     }
 };
