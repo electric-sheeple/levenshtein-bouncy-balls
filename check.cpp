@@ -224,6 +224,15 @@ void check_boundaries() {
         check({alternating, "c" + alternating.substr(1),
                std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
 
+    // Straddle the hybrid split (320/321) and the short-strip cut (64/65).
+    // Change which pairs belong to runs, packs and warps without moving the strings.
+    Words split{alternating.substr(0, 64), alternating, "", alternating.substr(0, 320),
+                "aba", alternating.substr(0, 65), std::string(322, 'a'), alternating + "xy"};
+    check_in_place(split);
+    std::ranges::fill(split[1], 'a');
+    split[6].back() = 'b';
+    check_in_place(split);
+
     // Four and five blocks can advance three bytes at once. Exercise every
     // remainder, then cross into the pruned scan with a nearly exact match.
     for (int n : {193, 257, 321}) {
