@@ -1,0 +1,38 @@
+batch	variant	description	changes	fewer_private	fewer_total	max_serial_pct	max_full_pct	max_cuda_pct	max_stress_pct	shared_core	shared_setup	cpu_only	gpu_only	total	private	sha256
+ref	final	D2, unchanged	-	0	0	-	-	-	-	344	84	222	106	756	328	6967366c9e2fd06ca4a18089130b2ca24260b12d24f7cd0dd16c728b34a37ad6
+A	noReverse	Keep the original tile order instead of reversing alternate waves	reverse	3	3	1.02	3.62	-	0.12	344	84	219	106	753	325	cdb2a17a595de62d4470fb70c4625b0980f21c7192bd111df98c8e8d2f75d1f0
+A	noCache	Rebuild the mask window instead of retaining a whole circular group	cache	6	6	5.01	23.73	-	9.03	344	84	216	106	750	322	f281530582dbbba6e82d4ecaf33e3d46a5f15f35b5ccdefc0e37dd5e055afdcc
+A	noCompare	Insert pattern bytes individually, including complete blocks	compare	5	5	4.70	1.04	-	0.01	344	84	217	106	751	323	e81ade3dbff625c827a04e1d14e5d867067b3c8d846e916a3a2365e5dd724440
+A	noHist	Count each uniform run separately, without a shared histogram	hist	6	6	17.06	139.18	-	-0.02	344	84	216	106	750	322	896108dbdf0007d9ecd3a0df2aa54d067580951361979bc7a32b3dfc77954f50
+A	noTest	Always scan even when no text byte is in the pattern range	test	5	5	1.51	-0.19	-	64.02	344	84	217	106	751	323	c2ae7466a57dbbc63b836541bc39844aacb2b0c21ee848570b0b27e722faf901
+A	noGuard	Give each short pattern its own slot instead of packing with guard bits	guard	10	10	26.40	37.20	-	-0.07	344	84	212	106	746	318	9459a6afa0a0e80662cd816d97a12cdafa780d4af34c7b4e9356715f270d8190
+A	noPrune	Sweep all blocks instead of retiring or delaying blocks by a distance bound	prune	21	21	21.41	37.09	-	29.49	344	84	201	106	735	307	b95ed2a96a8a607ce14cd5edbb6de8f88cd661aeb21f14a28cee9b5de408ec23
+A	noAxis	Split uniform-run work only along the text axis	axis	2	2	0.95	12.34	-	-0.07	344	84	220	106	754	326	eb0345bfc11c0ba2b825194ea5435397ff2491abb59d50a9ba7918b71e721dbe
+A	noRange	Clear all possible nonzero byte rows; also disable vector mask compares	range compare	5	5	20.71	22.27	-	-0.04	344	84	217	106	751	323	a3c9efc83ec230932f8d978bee53919560859bb996823029a81dc7593bd79b33
+B	noWave	Remove the two-stage CPU split, keeping adjacent-text pairs	wave	-41	7	4.23	5.76	-	-0.12	296	84	215	154	749	369	121a536bde65facb33332fb0b29d7024a9f443e4aa00c2e43f8c43f7e9f1ecd6
+B	noDual	Remove adjacent-text pairing for long columns, keeping the stage split	dual	5	5	38.16	29.87	-	-0.09	344	84	217	106	751	323	52432acdbe6e3b7d605522cf796696ae15c9a723ebd9861278e8d15d13c6625f
+B	noHalf	Remove both strategies for filling spare SIMD lanes in tall tiles	wave dual	-34	14	53.81	38.06	-	-0.14	296	84	208	154	742	362	84d28a7fb820301e6d90a952b7def1c450f7d26de2f0831b0d3aa046bc7bcee5
+B	lean	noHalf plus noReverse and noAxis	reverse axis dual wave	-29	19	53.32	51.87	-	-0.02	296	84	203	154	737	357	ee4d99944f4c733c6169847fdfdfc4c777984290ab8b8fd9aeca4a9997b4a879
+B	slim	lean plus noCache, noTest and noPrune	reverse axis dual wave cache test prune	3	51	52.68	51.26	-	128.80	296	84	171	154	705	325	a13e29ae4e02b4419f581abd61d8fd11145e34eb8dcb3667548e69e2d5c26c90
+B	noTicks	Process one text byte per tick, keeping pruning	ticks	3	3	2.20	24.79	-	-4.27	344	84	219	106	753	325	6b85b9cde696d2dfc3c82363c9000de6ac69dae6b2bafc3a40d2443aa1618ada
+B	oneTick	Use one-byte ticks without pruning and dispatch full heights directly	ticks prune	28	28	60.15	51.19	-	31.54	344	84	194	106	728	300	c2dffb3bb18d3f3f93eb2efd026e6fefeb60e88d524e4232485c53b3822b4078
+B	noFixed	oneTick with runtime heights for ordinary long columns	prune ticks fixed	35	35	59.18	67.60	-	65.88	344	84	187	106	721	293	74cc1cb0b3f97c077d18b7e2109b0b4faff1fa3a8381da8031fd5469538a417d
+B	noCircle	noHalf with linear packs instead of circular CPU groups	dual wave circle	-35	27	50.20	56.79	-	43.95	282	84	195	168	729	363	1b6a7e8c3b8d07306723d5cd3ffe67f05d68a7d4129a4ce8d84f63370f007dc2
+B	basic	slim plus oneTick, noHist and noRange	reverse axis dual wave cache test prune ticks hist compare range	31	79	108.34	84.70	-	137.62	296	84	143	154	677	297	fc00fe2e2228df51bf800567578f63afeca82a6f43c95ef8702b28307344d687
+B	floor	basic plus runtime heights, linear packs and one slot per short pattern	reverse axis dual wave cache test prune ticks fixed hist compare range guard circle	47	109	142.36	165.32	-	233.72	282	84	113	168	647	281	0c0532001dbc8974cb84dcfef624f0e0181f376201f9ebc50489133e2ca1726c
+C	noFilters	noTest plus noCache	test cache	11	11	6.16	0.67	-	73.45	344	84	211	106	745	317	174ab4f630c3855d88b8427e3ef3b434a88676ca8f358734bdbf27f99f793558
+C	narrow	noTest plus noTicks	test ticks	8	8	3.72	1.45	-	57.81	344	84	214	106	748	320	c535cc24b5eaec0037c77770d4b6cef4d05a062e9348ea6de599e01aa48a45b8
+C	masks	noFilters plus noCompare	test cache compare	16	16	6.15	4.36	-	74.04	344	84	206	106	740	312	a03b0d8c59feebc6cffa1550cca31f8404f7b41e6603ed36fc9025afb7406bc2
+C	plain	masks plus noTicks	test cache compare ticks	19	19	8.54	5.35	-	67.29	344	84	203	106	737	309	e1eb7ed4cf767416d19dcc3a9f7a5792850895e63216999d9a2a9b5d6df90591
+C	shortQueue	plain plus noReverse	test cache compare ticks reverse	22	22	8.43	14.22	-	67.26	344	84	200	106	734	306	5e43cd75bea2d98177f38d1cc3232f46cbda9dae8d3132ab7ccdf1220a6e7931
+C	trimmed	masks plus noPrune	test cache compare prune	37	37	27.73	41.51	-	128.54	344	84	185	106	719	291	db60fc59931831f535f214bf80d5287767051753d69b2ea3e5df717b1fe39bb8
+C	trimmedPlus	trimmed plus noReverse	test cache compare prune reverse	40	40	27.74	41.51	-	128.51	344	84	182	106	716	288	4e5b687405aeb306fe0b00d3fd0449da6bdbc0bbd8a68ec029d14e7ca677b472
+C	noFast	masks plus noFixed	test cache compare prune ticks fixed	51	51	66.95	54.31	-	192.57	344	84	171	106	705	277	d575b9f13a768aa57b5a6efe9226941cf04195d2075c744a91d6e955fbb0f25c
+G	gNoRow	Rank the entire triangle in one circle and assign every pair a warp	row	-51	12	-	-	41.46	125.61	285	80	285	94	744	379	eabff7abe6506944eda2bdeb60c81963ba0b0a7b33a5ea3fe370aa999e7f16b4
+G	gShort	Always stage the shorter word in cooperative pairs	orient	1	1	-	-	211.03	37.34	344	84	222	105	755	327	f34be4c04005261e373ed56cdd7f1207be79fc38c6d3e428c430ba59fc6ebb07
+G	gNoRun	Skip host run detection and scan nonempty uniform pairs normally	run	-29	-1	-	-	11.74	0.96	318	82	250	107	757	357	f3185c7c7e5f9459aba4ee358bc86b4518e15085cde64530400e38d628423a8b
+G	gLoop	Drop the full-group fast loop and its unrolling	loop	6	6	-	-	88.83	36.82	344	84	222	100	750	322	62d0549c683c2e9b6b96d9892d2d9454a672d4dd734ea06e3dca1cfec8e595b5
+G	gSeam	Use the seam-capable shuffle even for a single panel	seam	-1	0	-	-	91.63	53.14	343	84	223	106	756	329	d27f8eac733f339f13f6ec1cf0bea9204f1e7331aae61df0887eef1d7d6d2b04
+G	gUnroll	Unroll the full-group loop by 8 instead of 32	unroll	0	0	-	-	8.09	0.40	344	84	222	106	756	328	24fa63b527a27f02b784a606a8c85f3c8c598480593c098657ed33e7cff76f84
+G	gSimple	gNoRow plus gShort	row orient	-50	13	-	-	333.32	210.12	285	80	285	93	743	378	f484e50551c64d34f16d6d6d89682bececc81e79cccc671fff411814824fba5b
+G	gLean	gSimple plus gNoRun and gLoop	row orient run loop	-73	18	-	-	512.98	275.36	259	78	313	88	738	401	ec456c3eb6b4a231456d9f04832e725b35377d2ebebda48101e878f7b9b2112d

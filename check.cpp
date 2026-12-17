@@ -53,7 +53,7 @@ struct FreeResult {
 };
 
 /// Check every distance in input order. Return the sum of the distances.
-long check(Words words) {
+long check_in_place(Words& words) {
     std::vector<char*> pointers;
     for (auto& word : words) pointers.push_back(word.data());
     const std::unique_ptr<distances_result_t, FreeResult> result{
@@ -76,6 +76,8 @@ long check(Words words) {
     return sum;
 }
 
+long check(Words words) { return check_in_place(words); }
+
 void check_boundaries() {
     check({});
     check({"one"});
@@ -92,10 +94,35 @@ void check_boundaries() {
     runs.emplace_back("aaa");
     check(runs);
 
+    // The same run can be counted by warp lanes or by a SIMD byte chunk.
+    // Put hits on both sides of each boundary; zero padding is not a hit.
+    Words chunks{"", std::string(130, '\xff'), "aaa"};
+    for (int length : {31, 32, 33, 63, 64, 65, 127, 128, 129}) {
+        auto& text = chunks.emplace_back(length, '\xff');
+        text[1] = 'a';
+    }
+    check(chunks);
+
     // The last circular text still contains byte 255 after that byte disappears
     // from the wrapped patterns. A shared 'b' prevents the disjoint shortcut.
     for (char c : {'\xff', 'a'})
         check({std::string(65, c) + "b", std::string(66, c) + "b", std::string(67, '\xff') + "b"});
+
+    // Cross the mask-building threshold without changing the table shape.
+    // The alphabets first share byte 255, then have no overlap, then share it again.
+    for (int span : {31, 32, 63, 64}) {
+        const auto text = std::string(95, '\xff') + static_cast<char>(255 - span);
+        for (char c : {'\xff', 'a', '\xff'})
+            check({text, std::string(94, c) + 'b'});
+    }
+
+    // Reuse a two-block table. Switch the last block between a complete
+    // vector comparison and individual bit inserts, including a one-bit tail.
+    for (int tail : {64, 63, 1, 64}) {
+        const auto prefix = std::string(63, '\xff') + '\xfe';
+        check({prefix + std::string(tail, '\xff'), prefix + std::string(tail, '\xfe'),
+               prefix + std::string(tail - 1, '\xfe') + '\xff'});
+    }
 
     std::mt19937 random{147};
     Words words;
@@ -110,6 +137,21 @@ void check_boundaries() {
     duplicate.insert(128, "x");
     words.push_back(duplicate);
     check(words);
+
+    // A short column can span multiple trips around a warp. Equal-length
+    // texts a warp apart may share masks, but never scores. Start with an
+    // all-short triangle, then add runs, the cross rectangle and a tall pair.
+    Words columns;
+    for (int i = 0; i < 66; ++i) {
+        auto& word = columns.emplace_back(64, '\xff');
+        word[i % 64] = static_cast<char>(i + 1);
+    }
+    check(columns);
+    columns.insert(columns.begin(), {"", "x", std::string(64, 'x'), "xy"});
+    columns.push_back("a" + std::string(64, 'b'));
+    columns.push_back("b" + std::string(1024, 'a'));
+    columns.push_back(std::string(1025, 'b') + "a");
+    check(columns);
 
     // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
     // Send long carries through the first and change the matches on either side of the guards.
@@ -138,6 +180,26 @@ void check_boundaries() {
     // A pair of equal-length texts shares the short-pattern masks, not column state.
     check({"x" + std::string(384, 'a'), std::string(384, 'b') + "x", "ab", "ba", "xa", "bx"});
 
+    // Reuse six slots, changing which bits are guards in each. The two
+    // equal-length texts must see the new live rows in both streams.
+    for (int length : {64, 31, 64}) {
+        Words batch{"x" + std::string(128, 'a'), std::string(128, 'a') + "y"};
+        for (int i = 0; i < (length == 64 ? 6 : 12); ++i)
+            batch.push_back(std::string(length - 1, 'a') + char('b' + i));
+        check(batch);
+    }
+
+    // Just past a vector boundary, fill each slot with 33 + 2 guards + 29 bits.
+    // Vary the scores by slot and by text; padding must not shift either stream.
+    for (int n : {5, 9, 17, 33}) {
+        Words batch{"x" + std::string(128, 'a'), std::string(128, 'b') + "y"};
+        for (int i = 0; i < n; ++i) {
+            batch.push_back(std::string(i, 'a') + "x" + std::string(32 - i, 'b'));
+            batch.push_back(std::string(i % 29, 'b') + "\xff" + std::string(28 - i % 29, 'a'));
+        }
+        check(batch);
+    }
+
     // Partial packs, multiple batches and equal lengths in a non-sorted input.
     words.clear();
     for (int i = 0; i < 160; ++i) {
@@ -162,6 +224,13 @@ void check_boundaries() {
         check({alternating, "c" + alternating.substr(1),
                std::string(2800, 'd') + alternating.substr(0, 191) + std::string(209 + tail, 'e')});
 
+    // Four and five blocks can advance three bytes at once. Exercise every
+    // remainder, then cross into the pruned scan with a nearly exact match.
+    for (int n : {193, 257, 321}) {
+        const auto prefix = alternating.substr(0, n - 1);
+        check({prefix + "x", "y" + prefix, prefix + "xy", "xy" + prefix + "z"});
+    }
+
     // Two circular owners share the masks for their overlapping pattern ranges.
     // Include a wraparound, an unpaired owner, unused lanes and the last partial section.
     for (const auto& [count, length] : {std::pair{9, 337}, {5, 383}, {3, 1024}}) {
@@ -173,6 +242,48 @@ void check_boundaries() {
         std::rotate(group[1].begin(), group[1].begin() + length / 2, group[1].end());
         check(group);
     }
+
+    // Every pair has a distinct distance (the difference in suffix lengths),
+    // so swapping circular owners cannot hide behind equal scores. Lengthening
+    // one word switches from dual owners to split stripes: a 321-row pattern
+    // beside a 513-row pattern has just one row beyond the 320-row seam.
+    Words owners;
+    for (int n : {1, 2, 5, 11, 23})
+        owners.push_back(std::string(321 - n, 'a') + std::string(n, 'b'));
+    check(owners);
+    owners.front().append(192, 'c');
+    check(owners);
+
+    // Four paired owners and one split stripe. The nested suffix lengths
+    // have 36 distinct differences, including the wrap to the first owner.
+    Words ring;
+    for (int n : {1, 2, 4, 8, 16, 32, 64, 128, 256})
+        ring.push_back(std::string(513 - n, 'a') + std::string(n, '\xff'));
+    check_in_place(ring);
+    // Keep every address and length, but replace bits on both sides of
+    // a block boundary. Only scratch capacity may survive the call.
+    for (std::size_t i = 0; i < ring.size(); ++i)
+        ring[i][63 + i % 2] = static_cast<char>(128 + i);
+    check_in_place(ring);
+
+    // A full and a partial height group precede 18 patterns: one past the
+    // eight-lane circle limit, or two full four-lane circles.
+    Words bands;
+    for (int i = 0; i < 29; ++i) {
+        const int n = i < 8 ? 577 : i < 11 ? 321 : 65;
+        bands.push_back(std::string(n - i - 1, '\xff') + std::string(i + 1, 'a'));
+    }
+    std::reverse(bands.begin(), bands.end());
+    check(bands);
+
+    // A lone tall text faces 19 shorter patterns. Its last suffix pack
+    // crosses a diagonal group boundary at both four and eight lanes.
+    Words suffix{std::string(384, 'a') + "b"};
+    for (int i = 0; i < 19; ++i) {
+        const int n = i < 4 ? 320 : i < 13 ? 129 : 65;
+        suffix.push_back(std::string(n - i - 1, 'a') + std::string(i + 1, '\xff'));
+    }
+    check(suffix);
 
     // A circular pack wraps, then a rectangle reads a prefix of the same masks.
     // Change the pattern alphabet between calls. The text range ends at byte 255
@@ -225,6 +336,32 @@ void check_boundaries() {
     for (std::size_t i = 0; i < panels.size(); ++i) panels[i].append(i, '\xff');
     panels.insert(panels.begin() + 2, {"", "\xff", std::string(513, 'a') + "b"});
     check(panels);
+
+    // A third warp panel must read the second boundary, not the first.
+    // Shift a long match across both seams, including a one-byte final panel.
+    std::string tall(2049, ' ');
+    for (char& byte : tall) byte = static_cast<char>(1 + random() % 255);
+    check({tall, "\xff" + tall, tall.substr(1) + "\x01", tall.substr(1024), ""});
+
+    // Two interior panels each read and overwrite the same boundary.
+    // Shift by one less than the warp width, then by one more.
+    const std::string four = tall + tall.substr(0, 1024);
+    check({four, four.substr(31) + four.substr(0, 31), four.substr(33) + four.substr(0, 33)});
+
+    // Same upload size, but moving a byte across the panel threshold changes
+    // which pairs need scratch. Then move the scratch boundary by one byte.
+    Words seams{tall.substr(0, 1024), tall.substr(1, 1026), tall.substr(2, 1025)};
+    check(seams);
+    seams[0].push_back(seams[1].back());
+    seams[1].pop_back();
+    check(seams);
+    seams[2].push_back('\xff');
+    check(seams);
+
+    // Three tall words among eight long ones need only three seams.
+    // In circular order the pair (1, 2) has rank 4, not a scratch index.
+    check({tall.substr(0, 1027), tall.substr(3, 65), tall.substr(1, 1026), tall.substr(4, 129),
+           tall.substr(2, 1025), tall.substr(5, 257), tall.substr(6, 513), tall.substr(7, 1024), "ab", ""});
 }
 
 void verify(const Words& words) {

@@ -1,6 +1,6 @@
 # The two forms alone
 
-[`levenshtein.cpp`](../levenshtein.cpp) joins two placements of the algorithm in one file and selects one by the backend of the build.
+The [original `levenshtein.cpp`](https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/f734c9c45f0a8e79ac87d361942d6bf30ef1427d/levenshtein.cpp) joins two placements of the algorithm in one file and selects one by the backend of the build.
 It is a point of integration: 94 of its 620 lines of code serve both placements.
 `experiments/forms/` holds each placement alone, as `levenshtein.cpp` has it. The two files are the starting points of further work.
 
@@ -40,10 +40,13 @@ Times are µs for one list, for `words` and for `letters`, with the method of th
   The device code then has no scan, and the check of the distances fails.
   The scans read tables in containers of the host, and they select their instances through tables of function pointers.
 
-## The open question
+## The question behind the experiments
 
 The two placements use different concepts: one puts the blocks of a pattern across the lanes, the other the patterns of a text.
 One program for both devices needs one algorithm that serves both, or one statement that expresses both placements.
+
+The [current standalone source](../levenshtein.cpp) shares a stripe traversal but keeps two work schedules.
+See the [matched comparison](../results/single-source/).
 
 ## Starting from the GPU form (A2)
 

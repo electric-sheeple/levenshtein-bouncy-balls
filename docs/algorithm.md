@@ -1,6 +1,6 @@
 # Algorithm
 
-[`levenshtein.cpp`](../levenshtein.cpp) is one program for a GPU and for a CPU.
+The [original `levenshtein.cpp`](https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/f734c9c45f0a8e79ac87d361942d6bf30ef1427d/levenshtein.cpp) is one program for a GPU and for a CPU.
 The backend of the build decides how the program places the algorithm on the hardware.
 
 ## The block update

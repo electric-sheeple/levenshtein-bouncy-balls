@@ -1,0 +1,214 @@
+@@ 120 120 noTest slim basic floor noFilters narrow masks plain shortQueue trimmed trimmedPlus noFast
+@@ 189 189 noCompare noRange basic floor masks plain shortQueue trimmed trimmedPlus noFast
+@@ 210 216 noCompare noRange basic floor masks plain shortQueue trimmed trimmedPlus noFast
+                for (unsigned j = 0; j < n; ++j) {
+@@ 478 478 gLoop gLean
+@@ 480 485 gLoop gLean
+@@ 526 527 gSeam
+            if constexpr (local) wave.sweep(text.length, table, {text.data}, acc, last);
+            else
+@@ 608 608 noHist basic floor
+@@ 612 612 noHist basic floor
+@@ 614 618 noHist basic floor
+@@ 623 623 noHist basic floor
+                             : occurrences(acc, text, c);
+@@ 637 637 noTicks oneTick noFixed narrow plain shortQueue noFast
+constexpr Size first_tall = 6, max_height = 16;
+@@ 637 638 basic floor
+constexpr Size first_tall = 6, max_height = 16;
+@@ 638 638 noWave noHalf lean slim noCircle
+@@ 644 644 noTicks oneTick noFixed narrow plain shortQueue noFast
+template<Size Rows, bool Dual>
+@@ 644 645 noDual noHalf lean slim noCircle
+template<Size Rows, Size Steps = 1>
+using Columns = Stripe<Pack, Placement{.blocks = Rows},
+@@ 644 646 basic floor
+template<Size Rows>
+using Columns = Stripe<Pack, Placement{.blocks = Rows},
+                       Schedule{.unroll = 2}>;
+@@ 646 646 noTicks oneTick noFixed narrow plain shortQueue noFast
+                       Schedule{.unroll = 2}>;
+@@ 658 668 basic floor
+    void scan(Acc auto const& acc, Triangle result) const {
+@@ 668 668 noCache slim noFilters masks plain shortQueue trimmed trimmedPlus noFast
+    void scan(Acc auto const& acc, Triangle result) const {
+@@ 672 674 noHalf lean noCircle
+@@ 672 680 slim
+        const Alphabet used = alphabet({texts}, texts.size());
+@@ 672 680 basic floor
+        const Alphabet used{1, 255};
+@@ 674 674 noWave
+        const bool half_pack = can_split && staged(height) && slots <= lanes / 2 && texts.size() == 2;
+@@ 675 680 noCache noFilters masks plain shortQueue trimmed trimmedPlus noFast
+        const Alphabet used = alphabet({texts}, texts.size());
+@@ 677 677 noHalf lean noCircle
+        const bool keep = cache && staged(height) && group.size() >= lanes;
+@@ 680 680 noRange
+        const Alphabet used{1, 255};
+@@ 686 691 slim basic floor
+        const Size width = lanes;
+        const Masks table = Masks::scratch(acc, Vec{height, width});
+        table.build(acc, slots, patterns, used);
+@@ 686 692 noWave noHalf lean noCircle
+@@ 693 693 noCache noFilters masks plain shortQueue trimmed trimmedPlus noFast
+@@ 693 704 slim basic floor
+@@ 694 695 noDual noHalf lean noCircle
+        const Size width = keep ? group.size() + lanes - 1 : lanes;
+@@ 695 698 noCache noFilters masks plain shortQueue trimmed trimmedPlus noFast
+        const Size width = half_pack ? lanes / 2 + 1 : lanes;
+        const Masks table = Masks::scratch(acc, Vec{height, width});
+        table.build(acc, slots + half_pack, patterns, used);
+@@ 697 697 noDual noHalf lean noCircle
+        if (!hit) layout.build(acc, keep ? width : slots, keep ? Window{group} : patterns, used);
+@@ 699 700 noDual noHalf lean noCircle
+@@ 700 700 noTicks oneTick noFixed narrow plain shortQueue noFast
+            if (half_pack) return columns<true>(texts.front(), table, result);
+@@ 702 704 noTest noFilters narrow masks plain shortQueue trimmed trimmedPlus noFast
+@@ 706 708 noTest slim noFilters masks trimmed trimmedPlus
+            if (cpu_width <= 2 && height >= first_triple && height < first_tall)
+@@ 706 710 basic floor narrow plain shortQueue noFast
+            columns(text, table, result);
+@@ 708 710 noTicks oneTick noFixed
+            } else columns(text, table, result);
+@@ 713 713 basic floor
+@@ 713 713 noDual noHalf lean slim noCircle
+    template<Size Steps>
+@@ 713 713 noTicks oneTick noFixed narrow plain shortQueue noFast
+    template<bool Dual = false>
+@@ 715 752 oneTick
+        auto run = [&]<Size Rows> {
+            Columns<Rows, Dual> stripe;
+            if constexpr (!Rows) {
+                static thread_local std::vector<State> state;
+                state.assign(height, State{});
+                stripe.state = std::span{state};
+@@ 715 752 basic
+        auto run = [&]<Size Rows> {
+            Columns<Rows> stripe;
+            if constexpr (!Rows) {
+                static thread_local std::vector<State> state;
+                state.assign(height, State{});
+                stripe.state = std::span{state};
+@@ 717 717 noPrune slim trimmed trimmedPlus
+@@ 717 717 noDual noHalf lean noCircle
+        const bool prune = cpu_width <= 2 && staged(height);
+@@ 717 769 noFixed noFast
+        Columns<0, Dual> stripe{state};
+        stripe.sweep(text.length, table, {text.data, Dual ? texts[1].data : nullptr});
+        stripe.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
+@@ 717 769 floor
+        Columns<0> stripe{state};
+        stripe.sweep(text.length, table, {text.data});
+        stripe.finish(result, Words{&text, 1}, patterns, slots);
+@@ 719 724 noPrune slim trimmed trimmedPlus
+@@ 725 725 noTicks narrow plain shortQueue
+        const Size stop = height > max_height ? 0 : n;
+@@ 726 726 noPrune trimmed trimmedPlus
+@@ 726 727 noDual noHalf lean noCircle
+        const Size interval = prune ? (20) : stop;
+        auto input = [&](Size j) { return std::array<const Byte*, 2>{text.data + j}; };
+@@ 726 756 slim
+        auto input = [&](Size j) { return std::array<const Byte*, 2>{text.data + j}; };
+        if (stop) {
+@@ 728 756 noPrune trimmed trimmedPlus
+        if (stop) {
+@@ 736 736 noDual noHalf lean noCircle
+                const Size probe = std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
+@@ 754 769 oneTick
+            stripe.sweep(text.length, table, {text.data, Dual ? texts[1].data : nullptr});
+            stripe.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
+        };
+        if (height > max_height) run.template operator()<0>();
+        else specialize<1, max_height>(height, run);
+@@ 754 769 basic
+            stripe.sweep(text.length, table, {text.data});
+            stripe.finish(result, Words{&text, 1}, patterns, slots);
+        };
+        if (height > max_height) run.template operator()<0>();
+        else specialize<1, max_height>(height, run);
+@@ 757 759 noTicks narrow plain shortQueue
+            specialize<1, max_height>(end - begin, [&]<Size Rows>() __attribute__((noinline)) {
+                Columns<Rows, Dual> part;
+@@ 758 758 noPrune trimmed trimmedPlus
+            specialize<low, high>(height, [&]<Size Rows>() __attribute__((noinline)) {
+@@ 758 762 slim
+            specialize<low, high>(height, [&]<Size Rows>() __attribute__((noinline)) {
+                Columns<Rows, Steps> part;
+                std::copy_n(state.data(), Rows, part.state.begin());
+                part.sweep(stop, table, input(0));
+                std::copy_n(part.state.begin(), Rows, state.data());
+@@ 759 759 noDual noHalf lean noCircle
+                Columns<Rows, Steps> part;
+@@ 760 762 noPrune trimmed trimmedPlus
+                std::copy_n(state.data(), Rows, part.state.begin());
+                part.sweep(stop, table, input(0));
+                std::copy_n(part.state.begin(), Rows, state.data());
+@@ 764 764 noPrune slim trimmed trimmedPlus
+@@ 767 767 noDual noHalf lean slim noCircle
+        Columns<0> whole{state};
+@@ 769 769 noDual noHalf lean slim noCircle
+        whole.finish(result, Words{&text, 1}, patterns, slots);
+@@ 778 779 noCache slim basic floor noFilters masks plain shortQueue trimmed trimmedPlus noFast
+@@ 781 781 noCache slim basic floor noFilters masks plain shortQueue trimmed trimmedPlus noFast
+            tiles[i].scan(acc, result);
+@@ 799 801 noAxis lean slim basic floor
+        for (Words batch = tile.texts; !batch.empty();) {
+@@ 803 803 noAxis lean slim basic floor
+            if (!tile.height) n = std::min<Size>(batch.size(), 4);
+@@ 806 806 noAxis lean slim basic floor
+            tile.texts = batch.first(n);
+@@ 812 820 noCircle floor
+@@ 822 840 noCircle floor
+        const Words pack = remaining.first(std::min<Size>(lanes, remaining.size()));
+        remaining = remaining.subspan(pack.size());
+        for (Size j = 1; j < pack.size(); ++j)
+            enqueue({pack.subspan(j, 1), {pack.first(j)}});
+        enqueue({remaining, {pack}});
+@@ 824 829 noDual noHalf lean slim basic
+        const Size n = group.size();
+@@ 832 833 noDual noHalf lean slim basic
+            tiles.push_back({group.subspan(owner, 1), {group, first}, count});
+            rank += count;
+@@ 843 844 noGuard floor
+    // One slot per pattern; no guard packing.
+@@ 846 861 noGuard floor
+        const Size used = std::min<Size>(flat_packs * lanes, shorts.size());
+        for (Size i = 0; i < used; ++i) shorts[i].slot = i;
+        const Strip strip = Strip::before(texts.data(), shorts.first(used));
+@@ 871 875 noReverse lean slim basic floor shortQueue trimmedPlus
+@@ 885 886 gNoRow gSimple gLean
+/// One pair per warp, including the short triangle.
+@@ 890 890 gNoRow gSimple gLean
+    Index longest;
+@@ 895 895 gUnroll
+        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, Schedule{.delay = 1, .unroll = 8}>;
+@@ 895 895 gLoop
+        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, Schedule{.delay = 1}>;
+@@ 895 907 gLean
+        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, Schedule{.delay = 1}>;
+        const PairRow arc = PairRow::diagonal(result.count, rank);
+        const Index a = std::min(arc.owner, arc.first), b = std::max(arc.owner, arc.first);
+        const Word pattern = words[b], text = words[a];
+        if (!pattern.length || !text.length) {
+            if (!warp::getLaneIdx(acc)) result.retain(pattern, text);
+            return;
+@@ 896 908 gNoRow gSimple
+        const PairRow arc = PairRow::diagonal(result.count, rank);
+@@ 909 914 gLean
+@@ 910 911 gShort gSimple
+        const Word pattern = words[b], text = words[a];
+@@ 912 914 gNoRun
+        if (!pattern.length || !text.length) {
+            if (!warp::getLaneIdx(acc)) result.retain(pattern, text);
+            return;
+        }
+@@ 923 923 gNoRow gSimple gLean
+void schedule(auto& queue, std::span<Word> words, Index lanes, long* output, auto launch) {
+@@ 932 933 gNoRow gSimple gLean
+@@ 949 950 gNoRow gSimple gLean
+    const Jobs jobs{reinterpret_cast<const Word*>(copy.data()), copy.data() + bytes, longest};
+    launch(static_cast<Index>(count), jobs, scores.data());
+@@ 969 969 gNoRun gLean
+        const bool uniform = cpu && (n < 2 || std::memcmp(p, p + 1, n - 1) == 0);
+@@ 986 986 gNoRow gSimple gLean
+    else warps::schedule(queue, words, lanes, result.distances, launch);
