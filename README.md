@@ -19,8 +19,10 @@ thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positi
 All placements look up masks by **text byte, pattern block and owner**.
 `MatchRows::build` and byte counting use the same strided alpaka index map:
 a CPU worker takes the whole range, while a warp divides it among its lanes.
-The CPU groups at most `2 × pack width + 1` long words of similar height so
-each text owns at most one pack of pairs within its group.
+For long words, `PairRow` maps a pair number to a word and its next partners
+around a circle. The CPU groups at most `2 × pack width + 1` words of similar
+height and takes a whole row in one pack. The GPU uses one circle for all long
+words and takes one pair per warp, without uploading a list of pairs.
 For patterns of at most 64 bytes, the same `short_row` loop can advance several
 patterns per CPU worker or several texts per warp. The CPU also uses this loop
 for short × long pairs; the GPU keeps those pairs on its cooperative wavefront.

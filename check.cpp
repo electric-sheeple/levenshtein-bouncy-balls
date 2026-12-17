@@ -350,6 +350,11 @@ void check_boundaries() {
     check(seams);
     seams[2].push_back('\xff');
     check(seams);
+
+    // Three tall words among eight long ones need only three seams.
+    // In circular order the pair (1, 2) has rank 4, not a scratch index.
+    check({tall.substr(0, 1027), tall.substr(3, 65), tall.substr(1, 1026), tall.substr(4, 129),
+           tall.substr(2, 1025), tall.substr(5, 257), tall.substr(6, 513), tall.substr(7, 1024), "ab", ""});
 }
 
 void verify(const Words& words) {
