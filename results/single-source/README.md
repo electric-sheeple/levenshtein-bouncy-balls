@@ -25,6 +25,36 @@ OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES="{${cpus//,/
 Odd rounds ran OpenMP (1, 8/10, 16/20), CUDA, serial; even rounds reversed that order.
 Repeat a process if the cgroup’s `nr_throttled` changes. The GB10 uses the ten X925s first.
 
+## Stripe scheduling
+
+[Matched run medians](stripe.tsv), in µs per list, **first stripe / compact / stripe scheduling**
+(`54b8b32` / `5c56e2d` / `78f8ac7`, labelled `initial` / `baseline` / `final`).
+Five rounds per configuration. The duplicate on i9/16 differed by 14.6% on words,
+so we extended OpenMP on both x86 machines to eleven rounds, keeping all results.
+
+| Target | 72 words | Random letters, same lengths |
+| --- | ---: | ---: |
+| Ryzen serial | 72.62 / 73.60 / 73.41 | 83.56 / 85.22 / 85.07 |
+| Ryzen OpenMP 1 | 73.01 / 73.87 / 73.82 | 83.83 / 85.38 / 85.24 |
+| Ryzen OpenMP 8 | 12.07 / 12.24 / 12.36 | 15.06 / 15.14 / 15.24 |
+| Ryzen OpenMP 16 | 11.48 / 11.35 / 11.57 | 13.77 / 13.96 / 14.18 |
+| RTX 2000E Ada | 43.48 / 44.00 / 43.84 | 61.18 / 61.94 / 62.02 |
+| i9 serial | 178.17 / 179.29 / 174.35 | 205.48 / 208.26 / 204.77 |
+| i9 OpenMP 1 | 176.30 / 176.76 / 176.44 | 203.26 / 206.19 / 205.26 |
+| i9 OpenMP 8 | 33.90 / 33.63 / 34.06 | 42.91 / 42.67 / 43.12 |
+| i9 OpenMP 16 | 24.21 / 23.81 / 23.72 | 25.88 / 26.00 / 26.11 |
+| TITAN RTX | 44.28 / 44.87 / 44.84 | 49.20 / 49.85 / 49.52 |
+| GB10 serial | 241.26 / 239.89 / 239.12 | 296.18 / 295.01 / 294.30 |
+| GB10 OpenMP 1 | 241.10 / 240.00 / 239.34 | 296.01 / 295.02 / 294.27 |
+| GB10 OpenMP 10 | 33.22 / 33.57 / 33.55 | 40.53 / 41.01 / 40.54 |
+| GB10 OpenMP 20 | 28.37 / 28.98 / 29.25 | 41.36 / 42.70 / 42.94 |
+| GB10 CUDA | 37.10 / 36.82 / 36.69 | 42.48 / 41.92 / 41.70 |
+
+On words, i9 serial beat compact in all five rounds; Ryzen/8 trailed it in all eleven.
+On Ryzen/16 the duplicate put the slowdown at 0.9% rather than 1.9%. Treat the i9 team
+differences as inconclusive: at eight workers the median absolute gap between duplicates
+was 2.9% on words and 2.4% on letters, and at sixteen several rounds had large outliers.
+
 ## Compact lane map
 
 [Matched run medians](compact.tsv), in µs per list, **first stripe / lean / compact**
@@ -116,13 +146,14 @@ Both GPUs retained the sweep's register counts (43 on TITAN, 40 on GB10) and zer
 
 ## Reproduce the map comparisons
 
-Use the backend settings above and run these commands from a checkout of `5c56e2d`.
+Use the backend settings above and run these commands from a checkout of `78f8ac7`.
+For the compact comparison, check out `5c56e2d` and use `6780d40` as the baseline.
 For the lean comparison, check out `6780d40` and use `d7393d7` as the baseline.
 For the earlier comparison, check out `d7393d7` and use `6190cb4` as the baseline.
 
 ```sh
 mkdir -p build
-git show 6780d40:levenshtein.cpp > build/baseline.cpp
+git show 5c56e2d:levenshtein.cpp > build/baseline.cpp
 git show 54b8b32:levenshtein.cpp > build/initial.cpp
 cmake -S . -B build/team -DLEV_BACKEND=omp -DCMAKE_BUILD_TYPE=Release \
     -Dlev_baseline=build/baseline.cpp -Dlev_initial=build/initial.cpp \
@@ -148,6 +179,16 @@ a lane, with a guarded bit interval inside the lane. Serial and OpenMP use the s
 The CPU queue, packing and pruning remain in `packs`; the GPU pair mapping, panel buffers
 and transfers remain in `warps`. Count nonblank, non-comment lines including braces, charging
 private branches and helpers outside those namespaces to their respective targets too.
+
+**Stripe scheduling** (SHA-256 `7269236374192bb1a4d07118208cc381d180a5b4eb316eed023a8cdfae824bb8`):
+
+- CPU: lines 60–61, 63, 65, 100, 111, 118, 171–172, 196, 215, 232–233, 243, 245–248, 267–271, 276–279, 283–284, 294–295, 317–318, 329–333, 350–351, 356–733, 875, 882.
+- GPU: lines 108–110, 117, 169, 184–185, 216, 222, 257, 266, 285, 299–304, 735–848, 868–869, 883.
+- Of the rest, lines 67–354 are the shared algorithm; the remainder is common infrastructure.
+
+Only four- and five-block scans use the three-byte step, so its dispatch table stops
+at five. Compared with compact, the OpenMP object’s text size fell by 8.2% on Ryzen,
+8.3% on i9 and 2.1% on GB10. CUDA register and static instruction counts did not change.
 
 **Compact lane map** (SHA-256 `f0446b644283ad66d446223bce1eb43e634f9ce822103bb8cd8008915e80f642`):
 
@@ -184,5 +225,5 @@ counts rose by 2.2%, 3.7% and 0.1%, respectively; neither metric establishes a s
 - Of the rest, lines 63–213 are the shared algorithm; the remainder is common infrastructure.
 
 The first stripe shared its diagonal loop only between the split CPU scan and the GPU warp.
-Private code fell from 631 to 574 to 571 to 503 to 477 lines. The original 620-line solver
-had 526 private lines; the compact map has fewer private lines but more code overall.
+Private code fell from 631 to 574 to 571 to 503 to 477 to 455 lines. The original 620-line
+solver had 526 private lines; the current version has fewer private lines but more code overall.

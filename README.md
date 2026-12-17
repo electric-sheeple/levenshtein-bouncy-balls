@@ -25,11 +25,12 @@ All five placements look up masks by **text byte, pattern block and owner**.
 | Factored lane map (`d7393d7`) | 183 | 81 | 446 | 125 | 835 |
 | Lean lane map (`6780d40`) | 191 | 81 | 384 | 119 | 775 |
 | Compact lane map (`5c56e2d`) | 171 | 84 | 365 | 112 | 732 |
+| Stripe scheduling (`78f8ac7`) | 171 | 84 | 343 | 112 | 710 |
 
-Folding the pipeline into the stripe and sharing mask indexing and scratch allocation
-removed 26 target-specific lines and 17 shared lines. On the 72 words, the compact map
-took 2.0% less time on the GB10 GPU but 1.9% more on TITAN and 1.5% more on Ryzen serial
-than the lean map. [Matched timings on all three systems](results/single-source/#compact-lane-map).
+One CPU loop now handles full columns, pruned sections and leftover bytes. Together with
+a common tile queue this removes 22 CPU-only lines. On the 72 words, i9 serial took 2.8%
+less time than the compact map; Ryzen with 8 and 16 workers took 1.0% and 1.9% more.
+The GPU code is unchanged. [Matched timings on all three systems](results/single-source/#stripe-scheduling).
 
 **First shared stripe (`54b8b32`) versus the experiments.**
 µs per list, standalone / fastest matched experiment (lower is better).
