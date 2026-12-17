@@ -8,7 +8,7 @@
  * a scan over earlier texts. Longer patterns use cooperating stages.
  * A position may be a value within a SIMD pack or a thread within a warp.
  * The same map gives each stage its pattern rows, text clock and predecessor.
- * Placement assigns the positions; Schedule sets the pace of Stripe::sweep.
+ * Binding places a fragment on that map for both the sweep and its score.
  * A worker and a team run the same tiles.
  * The bit selection follows can1357, the warp wavefront follows SandSnip3r.
  * See https://github.com/electric-sheeple/levenshtein-bouncy-balls for the races.
@@ -53,8 +53,32 @@ auto& persistent(Size size, auto allocate) {
     return buffer;
 }
 
-// One pattern's address within a mask row or a result column.
-struct Segment { Index slot, offset; };
+// Cut either axis of a rectangle. Keep the remaining extent, not just
+// the clipped size: it also tells us whether an edge has a successor.
+struct Cut {
+    Length first, remaining;
+
+    ALPAKA_FN_HOST_ACC constexpr Length take(Length limit) const { return std::min(remaining, limit); }
+    ALPAKA_FN_HOST_ACC static constexpr Cut at(Length extent, Length first) {
+        first = std::min(first, extent); // Even an empty cut points within or just past the word.
+        return {first, extent - first};
+    }
+
+    // A nonempty range has a positive stride. The last panel can be partial.
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void each(Length extent, Length stride, auto visit) {
+        for (Length i = 0; i < extent; i += stride) visit(Cut{i, extent - i});
+    }
+};
+
+// Mask construction and score extraction must see the same nonempty bit range.
+struct Segment {
+    Index slot, offset;
+
+    template<class Block>
+    ALPAKA_FN_HOST_ACC constexpr Block mask(unsigned rows) const {
+        return (~Block{} >> (std::numeric_limits<Block>::digits - rows)) << offset;
+    }
+};
 
 /// Original indices survive sorting. On a device, data points into the uploaded list.
 struct Word {
@@ -95,11 +119,6 @@ struct Triangle {
 /// alpaka::Simd has no operator ~. Complement the set of rows in each lane.
 template<alpaka::concepts::Simd V>
 ALPAKA_FN_HOST_ACC constexpr auto operator~(const V& v) { return v ^ std::numeric_limits<GetValueType_t<V>>::max(); }
-
-template<class Block>
-ALPAKA_FN_HOST_ACC constexpr Block low_bits(unsigned rows) {
-    return ~Block{} >> (std::numeric_limits<Block>::digits - rows);
-}
 
 namespace warp = alpaka::onAcc::warp;
 constexpr auto whole = warp::participation::wholeWarp;
@@ -199,13 +218,13 @@ struct MatchRows {
         for (auto index : distribute(acc, count * shards)) {
             const Index i = Work::group(index.x());
             const Word& p = patterns[i];
-            const auto [slot, offset] = p.segment(i, flat);
-            if (flat && p.length) base[slot] |= low_bits<Block>(p.length) << offset;
+            const Segment segment = p.segment(i, flat);
+            if (flat && p.length) base[segment.slot] |= segment.mask<Block>(p.length);
             for (Length h = Work::item(index.x()); h < blocks; h += shards) {
-                Block* row = at(h, slot);
-                const Length pos = start + std::min(p.length - start, h * bits);
-                const Length n = std::min(p.length - pos, Length{bits});
-                const Byte* data = p.data + pos;
+                Block* row = at(h, segment.slot);
+                const Cut rows = Cut::at(p.length - start, h * bits);
+                const Length n = rows.take(bits);
+                const Byte* data = p.data + (start + rows.first);
                 // Complete blocks can use vector compares. A partial block
                 // only inserts its own bytes, just like a warp lane.
                 if (compare && n == bits) {
@@ -213,7 +232,7 @@ struct MatchRows {
                     for (unsigned c = lo; c <= hi; ++c)
                         row[c * stride] = (bytes == static_cast<Byte>(c)).toBits();
                 } else for (unsigned j = 0; j < n; ++j) {
-                    const Block bit = Block{1} << (j + offset);
+                    const Block bit = Block{1} << (j + segment.offset);
                     const Byte c = data[j];
                     if constexpr (split) {
                         row[(c % 16) * stride] |= bit;
@@ -381,6 +400,14 @@ struct Schedule {
     unsigned unroll = 1;
 };
 
+// Position of a fragment in a staged sweep. Unstaged work starts
+// at the origin and needs no drain.
+struct Binding {
+    Length first; // First pattern row of the panel.
+    Index lane;   // First logical position held by this worker.
+    Index drain;  // Lag of the last occupied stage across all workers.
+};
+
 // A rectangle is a slice of the pattern masks crossed with one or two
 // text intervals. Moving right shifts the text; moving down shifts the masks.
 template<class Masks>
@@ -388,6 +415,7 @@ struct Fragment {
     Masks table;
     Length length;
     std::array<const Byte*, 2> text;
+    Binding binding{};
 
     Fragment section(Size block, Size j, Size n) const {
         return {table.shifted(block * table.width), n, {text[0] + j, text[1] ? text[1] + j : nullptr}};
@@ -426,10 +454,13 @@ struct Stripe {
     std::conditional_t<blocks == 0, std::span<Column<V>>, std::array<Column<V>, blocks>> state;
     std::array<Carry<V>, pace.delay> tail{};
 
-    ALPAKA_FN_HOST_ACC static constexpr Index lag(Index lane) { return Position::decode(lane).stage * pace.delay; }
-    ALPAKA_FN_HOST_ACC static constexpr Index first(Index lane) { return Position::decode(lane).stage * height; }
-    ALPAKA_FN_HOST_ACC static constexpr Length active(Index lane, Length rows) {
-        return first(lane) < rows ? std::min(rows - first(lane), Length{height}) : Length{};
+    ALPAKA_FN_HOST_ACC static constexpr Index lag(Index stage) { return stage * pace.delay; }
+
+    // Bind before choosing the straight or cyclic sweep, not inside either loop.
+    ALPAKA_FN_HOST_ACC static constexpr Binding place(Cut rows, Index worker) {
+        static_assert(stages > 1);
+        const Index last = std::min<Length>((rows.remaining - 1) / height, stages - 1);
+        return {rows.first, Local::at(worker, 0), lag(last)};
     }
 
     // A second stream shifts a circular pattern window, but shares guarded slots.
@@ -451,8 +482,12 @@ struct Stripe {
         }
         ALPAKA_FN_HOST_ACC constexpr Index slot() const { return pattern(stream, owner); }
         ALPAKA_FN_HOST_ACC constexpr Size block(Size i) const { return packed ? 0 : stage * blocks + i; }
-        ALPAKA_FN_HOST_ACC constexpr Position previous() const {
-            return {stream, (stage + stages - 1) % stages, owner};
+        ALPAKA_FN_HOST_ACC constexpr Length rows(Length remaining) const {
+            if constexpr (stages == 1) return remaining; // Includes runtime columns.
+            return Cut::at(remaining, stage * height).take(height);
+        }
+        ALPAKA_FN_HOST_ACC constexpr Position adjacent(int step) const {
+            return {stream, (stage + stages + step) % stages, owner};
         }
     };
 
@@ -472,7 +507,7 @@ struct Stripe {
                 // A local pipeline always starts at the top row (+1).
                 // All lanes of a warp must participate, even the first.
                 if (local && !pos.stage) return Bits{};
-                const Index src = pos.previous().lane();
+                const Index src = pos.adjacent(-1).lane();
                 const Bits value = v[Local::item(src)];
                 if constexpr (Wrap) return warp::shfl(acc, whole, value, Local::group(src));
                 return warp::shflUp(acc, whole, value, Local::group(owners));
@@ -483,7 +518,8 @@ struct Stripe {
     // Horizontal differences enter at the top. With no preceding panel
     // the top edge is +1 (zero bits); later stages consume delayed carries.
     template<class Link>
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> top(Index lane, Length t, Length length, Link seam) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> top(Binding binding, Length t, Length length, Link seam) const {
+        const Index lane = binding.lane;
         Bits edge = 0;
         if constexpr (!std::is_null_pointer_v<Link>)
             if (!lane && seam.input && t < length) edge = seam.input[t];
@@ -495,22 +531,24 @@ struct Stripe {
     // Only the last block crosses lanes. A cyclic shuffle also brings the
     // bottom edge to lane zero, which reads the seam ahead of its writes.
     template<class Link>
-    ALPAKA_FN_ACC ALPAKA_FN_INLINE void bottom(Acc auto const& acc, Index lane, Length t, Length drain,
+    ALPAKA_FN_ACC ALPAKA_FN_INLINE void bottom(Acc auto const& acc, Binding binding, Length t,
                                               Carry<V> across, Link seam) {
         constexpr bool wrap = !std::is_null_pointer_v<Link>;
         static_assert(!wrap || !local);
         for (Size j = 1; j < pace.delay; ++j) tail[j - 1] = tail[j];
-        tail.back() = forward<wrap>(acc, lane, across);
+        tail.back() = forward<wrap>(acc, binding.lane, across);
         if constexpr (wrap)
-            if (!lane && seam.output && t >= drain) {
+            if (!binding.lane && seam.output && t >= binding.drain) {
                 const auto out = tail.back();
-                seam.output[t - drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
+                seam.output[t - binding.drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
             }
     }
 
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void clock(Length length, Length drain, Index lane, auto tick) {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void clock(Binding binding, Length length, auto tick) {
         constexpr unsigned factor = pace.unroll;
-        const Length skew = local ? drain : lag(lane);
+        // The worker commits through its last stage. A SIMD pack advances
+        // all its stages together; a warp thread has just its own stage.
+        const Length skew = lag(Position::decode(binding.lane).stage + shape.local_stages - 1);
         // Full groups need no per-lane commit test. Frozen lanes still shuffle through the drain.
         Length t = 0;
         if constexpr (!local && factor > 1) {
@@ -520,26 +558,25 @@ struct Stripe {
             }
         }
         #pragma unroll factor
-        for (; t < length + drain; t += pace.bytes) tick(t, t < length + skew);
+        for (; t < length + binding.drain; t += pace.bytes) tick(t, t < length + skew);
     }
 
     // Advance a rectangle: state is its left edge on entry and right edge
     // on return. A section keeps that edge for its successor; a panel can
     // also pass its bottom edge to the next panel through a seam.
     template<class Masks, class Worker = std::nullptr_t, class Link = std::nullptr_t>
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void sweep(Fragment<Masks> part, const Worker& acc = {},
-                                                  Index last = stages - 1, Link seam = {}) {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void sweep(Fragment<Masks> part, const Worker& acc = {}, Link seam = {}) {
         if constexpr (!local) static_assert(shape.workers == lanes_of<Worker>);
-        const auto& [table, length, text] = part;
-        const Length drain = last * pace.delay;
-        Index lane = 0;
-        if constexpr (pace.delay) {
-            lane = Local::at(warp::getLaneIdx(acc), 0);
-            tail.fill({V([&](Index i) ALPAKA_LAMBDA_INLINE { return Bits(lane + i >= owners); }), V{}});
-        }
-        clock(length, drain, lane, [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
+        const auto& [table, length, text, placement] = part;
+        // A single stage always starts at zero. Keep that a compile-time
+        // fact even when the caller materializes the fragment out of line.
+        const Binding binding = stages == 1 ? Binding{} : placement;
+        const Index lane = binding.lane;
+        if constexpr (pace.delay)
+            tail.fill({map(lane, [](Position pos) ALPAKA_LAMBDA_INLINE { return Bits(pos.stage != 0); }), V{}});
+        clock(binding, length, [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
             std::array<Carry<V>, pace.bytes> carry{};
-            if constexpr (pace.delay) carry[0] = top(lane, t, length, seam);
+            if constexpr (pace.delay) carry[0] = top(binding, t, length, seam);
             auto block = [&](Size i) ALPAKA_LAMBDA_INLINE {
                 // For a horizontal row, load live and match bits from the same
                 // slots. A vertical stack instead advances the block address.
@@ -548,13 +585,13 @@ struct Stripe {
                 if constexpr (packed) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
                 for (Size k = 0; k < pace.bytes; ++k) {
                     const V match = map(base, [&](Position pos) ALPAKA_LAMBDA_INLINE {
-                        const auto j = static_cast<std::ptrdiff_t>(t + k) - pos.stage * pace.delay;
+                        const auto j = static_cast<std::ptrdiff_t>(t + k) - lag(pos.stage);
                         if (pace.delay && local && static_cast<Length>(j) >= length) return Bits{}; // Warp input is padded.
                         return table.get(text[pos.stream][j], pos.block(i), pos.slot());
                     });
                     const auto across = state[i].edge(match, carry[k], live);
                     if constexpr (pace.delay)
-                        if (i + 1 == blocks) bottom(acc, lane, t, drain, across, seam);
+                        if (i + 1 == blocks) bottom(acc, binding, t, across, seam);
                     if (commit) state[i].advance(match, carry[k], across);
                     if constexpr (!packed) carry[k] = across.last();
                 }
@@ -568,20 +605,25 @@ struct Stripe {
 
     // Invert the mask lookup: a pattern segment names its owner and bit
     // range. Each worker scores only the stages it holds.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(Position pos, Length rows, unsigned offset = 0) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(const Word& p, Index ordinal, Index stream,
+                                                  Binding binding = {}) const {
+        const Segment segment = p.segment(ordinal, packed);
+        Position pos{stream, Position::decode(binding.lane).stage, segment.slot};
         long sum = 0;
         for (Index stage = 0; stage < shape.local_stages; ++stage, ++pos.stage) {
             const Index lane = pos.lane();
             const Index i = Local::item(lane);
             const auto* column = state.data() + (packed ? Local::group(lane) : 0);
-            Length n = pace.delay ? active(lane, rows) : rows;
+            Length n = pos.rows(p.length - binding.first);
             // Keep single-block scores at a constant address (no CUDA stack slot).
             if constexpr (blocks != 1 && !packed)
                 for (; n > width; n -= width) sum += (column++)->sum(i, ~Bits{});
-            if (n) sum += column->sum(i, low_bits<Bits>(n) << offset);
+            if (n) sum += column->sum(i, segment.mask<Bits>(n));
             // Undo padding using the edges queued at the receiving stage.
-            if (stage + 1 < shape.local_stages)
-                for (auto y : tail) sum += y.nonpositive[i + owners] + y.negative[i + owners];
+            if (stage + 1 < shape.local_stages) {
+                const Index next = Local::item(pos.adjacent(1).lane());
+                for (auto y : tail) sum += y.nonpositive[next] + y.negative[next];
+            }
         }
         return sum;
     }
@@ -593,27 +635,27 @@ struct Stripe {
                                                       auto patterns, Index count, Alphabet used, Byte* buffer = nullptr) {
         static_assert(stages > 1 && (local || owners == 1));
         const Index lane = warp::getLaneIdx(acc);
+        // A pack drains its whole physical panel, even for shorter owners.
+        // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
         long prefix = text.length;
-        for (Length start = 0; start < extent; start += capacity) {
+        Cut::each(extent, capacity, [&](Cut rows) ALPAKA_LAMBDA_INLINE {
             Stripe wave;
-            const Length rows = extent - start;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
-            const auto table = panel.filled(acc, count, patterns, used, start);
-            const Index last = std::min<Length>((rows - 1) / height, stages - 1);
-            const Fragment part{table, text.length, {text.data}};
-            if (extent <= capacity) wave.sweep(part, acc, last);
+            const auto table = panel.filled(acc, count, patterns, used, rows.first);
+            const Fragment part{table, text.length, {text.data}, place(rows, lane)};
+            const bool more = rows.remaining > capacity;
+            if (extent <= capacity) wave.sweep(part, acc);
             else if constexpr (!local)
-                wave.sweep(part, acc, last,
-                           Seam{.input = start ? buffer : nullptr, .output = rows > capacity ? buffer : nullptr});
+                wave.sweep(part, acc, Seam{rows.first ? buffer : nullptr, more ? buffer : nullptr});
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[i];
-                const long part = wave.score({0, lane, i}, local ? p.length : rows);
-                const int total = warp_sum(acc, static_cast<int>(part));
-                if (rows > capacity) prefix += total;
+                const long delta = wave.score(p, i, 0, part.binding);
+                const int total = warp_sum(acc, static_cast<int>(delta));
+                if (more) prefix += total;
                 else if (!lane) result.put(text, p, prefix + total);
             }
-        }
+        });
     }
 
     // Invert the mask lookup for every complete result held by this worker.
@@ -625,8 +667,7 @@ struct Stripe {
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
                 if (packed && &p <= &text) continue;
-                const auto [owner, offset] = p.segment(i, packed);
-                result.put(text, p, text.length + score({t, 0, owner}, p.length, offset));
+                result.put(text, p, text.length + score(p, i, t));
             }
         }
     }
@@ -802,8 +843,8 @@ struct Tile {
         const Size stop = height > max_height ? 0 : n - n % Steps;
         const Size interval = prune ? (Dual ? 48 : 20) : stop;
         const Fragment input{table, n, {text.data, Dual ? texts[1].data : nullptr}};
-        for (Size j = 0; j < stop;) {
-            const Size length = std::min(stop - j, interval);
+        Cut::each(stop, interval, [&](Cut bytes) {
+            const Size j = bytes.first, length = bytes.take(interval);
             if (prune) {
                 // Retired blocks stay frozen: their vertical sums still give
                 // the prefix at the top of the live band.
@@ -838,8 +879,7 @@ struct Tile {
                 part.sweep(input.section(begin, j, length));
                 std::copy_n(part.state.begin(), Rows, state.data() + begin);
             });
-            j += length;
-        }
+        });
         // The same one-byte sweep handles leftover bytes and arbitrary heights.
         Columns<0, Dual> whole{state};
         if (stop < n) whole.sweep(input.section(0, stop, n - stop));
