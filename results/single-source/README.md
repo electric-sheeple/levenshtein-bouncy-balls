@@ -25,6 +25,38 @@ OMP_NUM_THREADS=20 OMP_DYNAMIC=false OMP_PROC_BIND=close OMP_PLACES="{${cpus//,/
 Odd rounds ran OpenMP (1, 8/10, 16/20), CUDA, serial; even rounds reversed that order.
 Repeat a process if the cgroup’s `nr_throttled` changes. The GB10 uses the ten X925s first.
 
+## Compact lane map
+
+[Matched run medians](compact.tsv), in µs per list, **first stripe / lean / compact**
+(`54b8b32` / `6780d40` / `5c56e2d`, labelled `initial` / `baseline` / `final`).
+We started with five rounds per configuration. On random letters, the median absolute
+gap between `final` and `final-control` was 2.5% on Ryzen/16 and 2.1% on i9/8. We added
+six rounds for all OpenMP worker counts on both x86 machines and kept all eleven.
+
+| Target | 72 words | Random letters, same lengths |
+| --- | ---: | ---: |
+| Ryzen serial | 72.31 / 72.17 / 73.22 | 83.12 / 83.90 / 84.71 |
+| Ryzen OpenMP 1 | 72.75 / 72.61 / 73.70 | 83.45 / 84.30 / 85.10 |
+| Ryzen OpenMP 8 | 11.99 / 12.15 / 12.19 | 14.91 / 15.36 / 15.10 |
+| Ryzen OpenMP 16 | 11.76 / 11.38 / 11.50 | 13.84 / 14.44 / 14.02 |
+| RTX 2000E Ada | 43.39 / 43.82 / 43.93 | 61.18 / 61.87 / 62.01 |
+| i9 serial | 178.00 / 176.48 / 177.90 | 205.11 / 205.90 / 206.29 |
+| i9 OpenMP 1 | 176.02 / 174.23 / 174.51 | 204.63 / 203.61 / 204.47 |
+| i9 OpenMP 8 | 32.97 / 33.26 / 33.73 | 43.35 / 43.32 / 43.58 |
+| i9 OpenMP 16 | 24.50 / 23.85 / 23.99 | 25.87 / 25.81 / 25.95 |
+| TITAN RTX | 44.18 / 43.95 / 44.77 | 48.87 / 48.69 / 49.51 |
+| GB10 serial | 240.82 / 240.56 / 239.78 | 295.55 / 297.49 / 294.90 |
+| GB10 OpenMP 1 | 241.59 / 240.74 / 239.75 | 296.55 / 296.67 / 294.62 |
+| GB10 OpenMP 10 | 33.18 / 33.70 / 33.50 | 40.51 / 41.07 / 40.75 |
+| GB10 OpenMP 20 | 28.48 / 29.06 / 28.96 | 41.28 / 42.24 / 42.18 |
+| GB10 CUDA | 37.22 / 37.42 / 36.69 | 42.43 / 42.77 / 41.66 |
+
+On both inputs, compact beat lean on the GB10 GPU and trailed it on TITAN in every
+round, despite using fewer registers on both. On the 72 words, the two compact medians
+fell on opposite sides of lean with 16 Ryzen workers and with 8 or 16 i9 workers.
+Those differences are inconclusive. On random letters, compact beat lean in all eleven
+rounds with both 8 and 16 Ryzen workers.
+
 ## Lean lane map
 
 [Matched run medians](lean.tsv), in µs per list, **first stripe / lane map / lean lane map**
@@ -82,14 +114,15 @@ On i9/8 the map still trails the first stripe by 7.6% on words. On i9/16 the sam
 map function timed at 24.29 and 23.87 µs, so the difference from 23.84 µs is inconclusive.
 Both GPUs retained the sweep's register counts (43 on TITAN, 40 on GB10) and zero stack bytes.
 
-## Reproduce either map comparison
+## Reproduce the map comparisons
 
-Use the backend settings above and run these commands from a checkout of `6780d40`.
-For the earlier comparison, check out `d7393d7` and change the baseline below to `6190cb4`.
+Use the backend settings above and run these commands from a checkout of `5c56e2d`.
+For the lean comparison, check out `6780d40` and use `d7393d7` as the baseline.
+For the earlier comparison, check out `d7393d7` and use `6190cb4` as the baseline.
 
 ```sh
 mkdir -p build
-git show d7393d7:levenshtein.cpp > build/baseline.cpp
+git show 6780d40:levenshtein.cpp > build/baseline.cpp
 git show 54b8b32:levenshtein.cpp > build/initial.cpp
 cmake -S . -B build/team -DLEV_BACKEND=omp -DCMAKE_BUILD_TYPE=Release \
     -Dlev_baseline=build/baseline.cpp -Dlev_initial=build/initial.cpp \
@@ -116,7 +149,7 @@ The CPU queue, packing and pruning remain in `packs`; the GPU pair mapping, pane
 and transfers remain in `warps`. Count nonblank, non-comment lines including braces, charging
 private branches and helpers outside those namespaces to their respective targets too.
 
-**Compact lane map** (untimed, SHA-256 `f0446b644283ad66d446223bce1eb43e634f9ce822103bb8cd8008915e80f642`):
+**Compact lane map** (SHA-256 `f0446b644283ad66d446223bce1eb43e634f9ce822103bb8cd8008915e80f642`):
 
 - CPU: lines 60–61, 63, 65, 100, 111, 118, 171–172, 196, 215, 232–233, 243, 245–248, 267–271, 276–279, 283–284, 294–295, 317–318, 329–333, 350–351, 356–749, 891, 898.
 - GPU: lines 108–110, 117, 169, 184–185, 216, 222, 257, 266, 285, 299–304, 751–864, 884–885, 899.

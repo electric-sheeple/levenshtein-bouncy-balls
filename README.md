@@ -24,11 +24,12 @@ All five placements look up masks by **text byte, pattern block and owner**.
 | Shared sweep (`6190cb4`) | 137 | 81 | 448 | 126 | 792 |
 | Factored lane map (`d7393d7`) | 183 | 81 | 446 | 125 | 835 |
 | Lean lane map (`6780d40`) | 191 | 81 | 384 | 119 | 775 |
-| Compact lane map (untimed) | 171 | 84 | 365 | 112 | 732 |
+| Compact lane map (`5c56e2d`) | 171 | 84 | 365 | 112 | 732 |
 
 Folding the pipeline into the stripe and sharing mask indexing and scratch allocation
-removed 26 target-specific lines and 17 shared lines. The [latest matched timings](results/single-source/#lean-lane-map)
-are for `6780d40`, not the compact version.
+removed 26 target-specific lines and 17 shared lines. On the 72 words, the compact map
+took 2.0% less time on the GB10 GPU but 1.9% more on TITAN and 1.5% more on Ryzen serial
+than the lean map. [Matched timings on all three systems](results/single-source/#compact-lane-map).
 
 **First shared stripe (`54b8b32`) versus the experiments.**
 µs per list, standalone / fastest matched experiment (lower is better).
