@@ -53,6 +53,9 @@ auto& persistent(Size size, auto allocate) {
     return buffer;
 }
 
+// One pattern's address within a mask row or a result column.
+struct Segment { Index slot, offset; };
+
 /// Original indices survive sorting. On a device, data points into the uploaded list.
 struct Word {
     const Byte* data; // Even an empty word points at a zero byte on both targets.
@@ -64,6 +67,9 @@ struct Word {
     Byte slot = 0; // Logical lane of a short-pattern segment.
 
     ALPAKA_FN_HOST_ACC std::span<const Byte> bytes() const { return {data, length}; }
+    ALPAKA_FN_HOST_ACC Segment segment(Index i, bool packed) const {
+        return packed ? Segment{slot, offset} : Segment{i, 0};
+    }
 };
 using Words = std::span<const Word>;
 using Wide = std::uint64_t; // A short pattern fits in one block.
@@ -128,12 +134,6 @@ struct Group {
     ALPAKA_FN_HOST_ACC static constexpr auto item(auto i) { return i % N; }
     ALPAKA_FN_HOST_ACC static constexpr auto group(auto i) { return i / N; }
     ALPAKA_FN_HOST_ACC static constexpr auto at(auto g, auto i) { return g * N + i; }
-
-    // A worker owns V::width() positions: a pack on CPU, one value per warp thread.
-    template<class V>
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static V map(Index first, auto f) {
-        return V([&](Index i) ALPAKA_LAMBDA_INLINE { return f(group(first + i), item(first + i)); });
-    }
 };
 
 /// One bit per pattern row. A byte selects a contiguous row of blocks.
@@ -199,8 +199,7 @@ struct MatchRows {
         for (auto index : distribute(acc, count * shards)) {
             const Index i = Work::group(index.x());
             const Word& p = patterns[i];
-            const Index slot = flat ? p.slot : i;
-            const unsigned offset = flat ? p.offset : 0;
+            const auto [slot, offset] = p.segment(i, flat);
             if (flat && p.length) base[slot] |= low_bits<Block>(p.length) << offset;
             for (Length h = Work::item(index.x()); h < blocks; h += shards) {
                 Block* row = at(h, slot);
@@ -380,14 +379,40 @@ struct Stripe {
     std::conditional_t<blocks == 0, std::span<Column<V>>, std::array<Column<V>, blocks>> state;
     std::array<Carry<V>, pace.delay> tail{};
 
-    ALPAKA_FN_HOST_ACC static constexpr Index lag(Index lane) { return Slots::group(lane) * pace.delay; }
-    ALPAKA_FN_HOST_ACC static constexpr Index first(Index lane) { return Slots::group(lane) * height; }
+    ALPAKA_FN_HOST_ACC static constexpr Index lag(Index lane) { return Position::decode(lane).stage * pace.delay; }
+    ALPAKA_FN_HOST_ACC static constexpr Index first(Index lane) { return Position::decode(lane).stage * height; }
     ALPAKA_FN_HOST_ACC static constexpr Length active(Index lane, Length rows) {
         return first(lane) < rows ? std::min(rows - first(lane), Length{height}) : Length{};
     }
 
-    // A second text shifts the circular window by one, but shares guarded slots.
+    // A second stream shifts a circular pattern window, but shares guarded slots.
     ALPAKA_FN_HOST_ACC static constexpr Index pattern(Index stream, Index i) { return packed ? i : stream + i; }
+
+    // Decode positions for mask lookup and encode them for scoring and routing.
+    // Owners vary fastest. Only one of stream and stage can vary.
+    struct Position {
+        Index stream, stage, owner;
+
+        ALPAKA_FN_HOST_ACC static constexpr Position decode(Index lane) {
+            const Index group = Slots::group(lane);
+            return {shape.streams == 1 ? 0u : group, stages == 1 ? 0u : group, Slots::item(lane)};
+        }
+
+        // Keep singleton owners constant: dynamic addressing can spill on CUDA.
+        ALPAKA_FN_HOST_ACC constexpr Index lane() const {
+            return Slots::at(stages == 1 ? stream : stage, owners == 1 ? 0u : owner);
+        }
+        ALPAKA_FN_HOST_ACC constexpr Index slot() const { return pattern(stream, owner); }
+        ALPAKA_FN_HOST_ACC constexpr Size block(Size i) const { return packed ? 0 : stage * blocks + i; }
+        ALPAKA_FN_HOST_ACC constexpr Position previous() const {
+            return {stream, (stage + stages - 1) % stages, owner};
+        }
+    };
+
+    // A worker owns V::width() positions: a pack on CPU, one value per warp thread.
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static V map(Index first, auto f) {
+        return V([&](Index i) ALPAKA_LAMBDA_INLINE { return f(Position::decode(first + i)); });
+    }
 
     // Connect each owner to its preceding stage. Divide its logical position
     // into the worker supplying the edge and the SIMD element within it.
@@ -396,11 +421,11 @@ struct Stripe {
     template<bool Wrap>
     ALPAKA_FN_ACC ALPAKA_FN_INLINE static Carry<V> forward(Acc auto const& acc, Index lane, Carry<V> across) {
         return across.map([&](V v) ALPAKA_LAMBDA_INLINE {
-            return Slots::template map<V>(lane, [&](Index stage, Index owner) ALPAKA_LAMBDA_INLINE {
+            return map(lane, [&](Position pos) ALPAKA_LAMBDA_INLINE {
                 // A local pipeline always starts at the top row (+1).
                 // All lanes of a warp must participate, even the first.
-                if (local && !stage) return Bits{};
-                const Index src = Slots::at((stage + stages - 1) % stages, owner);
+                if (local && !pos.stage) return Bits{};
+                const Index src = pos.previous().lane();
                 const Bits value = v[Local::item(src)];
                 if constexpr (Wrap) return warp::shfl(acc, whole, value, Local::group(src));
                 return warp::shflUp(acc, whole, value, Local::group(owners));
@@ -443,14 +468,12 @@ struct Stripe {
                 // slots. A vertical stack instead advances the block address.
                 const Index base = packed ? Local::at(i, 0) : lane;
                 V live = ~V{};
-                if constexpr (packed) live.copyFrom(table.at(0, Slots::item(base)), AutoAligned{});
+                if constexpr (packed) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
                 for (Size k = 0; k < pace.bytes; ++k) {
-                    const V match = Slots::template map<V>(base, [&](Index g, Index owner) ALPAKA_LAMBDA_INLINE {
-                        // Staged stripes have one stream. Keep its index constant to avoid a CUDA spill.
-                        const Index stage = stages == 1 ? 0 : g, stream = shape.streams == 1 ? 0 : g;
-                        const auto j = static_cast<std::ptrdiff_t>(t + k) - stage * pace.delay;
+                    const V match = map(base, [&](Position pos) ALPAKA_LAMBDA_INLINE {
+                        const auto j = static_cast<std::ptrdiff_t>(t + k) - pos.stage * pace.delay;
                         if (pace.delay && local && static_cast<Length>(j) >= length) return Bits{}; // Warp input is padded.
-                        return table.get(text[stream][j], packed ? 0 : stage * blocks + i, pattern(stream, owner));
+                        return table.get(text[pos.stream][j], pos.block(i), pos.slot());
                     });
                     const auto across = state[i].edge(match, carry[k], live);
                     if constexpr (pace.delay) {
@@ -487,15 +510,14 @@ struct Stripe {
         for (; t < length + drain; t += pace.bytes) tick(t, t < length + skew);
     }
 
-    // A slot names a logical lane or the owner's first stage.
-    // Only short patterns can have a bit offset. A warp thread reduces just
-    // its local slice, which may be empty; the warp combines the results.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(Index slot, Length rows, unsigned offset = 0) const {
+    // Invert the mask lookup: a pattern segment names its owner and bit
+    // range. Each worker scores only the stages it holds.
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(Position pos, Length rows, unsigned offset = 0) const {
         long sum = 0;
-        for (Index stage = 0; stage < shape.local_stages; ++stage) {
-            const Index lane = Slots::at(stage, slot);
+        for (Index stage = 0; stage < shape.local_stages; ++stage, ++pos.stage) {
+            const Index lane = pos.lane();
             const Index i = Local::item(lane);
-            const auto* column = state.data() + (packed ? Local::group(slot) : 0);
+            const auto* column = state.data() + (packed ? Local::group(lane) : 0);
             Length n = pace.delay ? active(lane, rows) : rows;
             // Keep single-block scores at a constant address (no CUDA stack slot).
             if constexpr (blocks != 1 && !packed)
@@ -529,7 +551,7 @@ struct Stripe {
                            Seam{.input = start ? buffer : nullptr, .output = rows > capacity ? buffer : nullptr});
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[i];
-                const long part = wave.score(Local::at(lane, i), local ? p.length : rows);
+                const long part = wave.score({0, lane, i}, local ? p.length : rows);
                 const int total = warp_sum(acc, static_cast<int>(part));
                 if (rows > capacity) prefix += total;
                 else if (!lane) result.put(text, p, prefix + total);
@@ -546,10 +568,8 @@ struct Stripe {
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
                 if (packed && &p <= &text) continue;
-                // Keep a singleton slot constant: dynamic addressing spills on CUDA.
-                const Index owner = packed ? p.slot : i;
-                const Index slot = Slots::at(t, owners == 1 ? 0 : owner);
-                result.put(text, p, text.length + score(slot, p.length, packed ? p.offset : 0));
+                const auto [owner, offset] = p.segment(i, packed);
+                result.put(text, p, text.length + score({t, 0, owner}, p.length, offset));
             }
         }
     }
