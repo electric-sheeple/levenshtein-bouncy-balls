@@ -404,6 +404,19 @@ void boundaries() {
     mixed.emplace_back(149, ' ');
     randomize(mixed);
     check(std::move(mixed));
+    // Cross both hybrid cutovers: nine tall words fit one GB10 circle,
+    // and 18 long words fit two. Keep runs and packed short strips on either side.
+    Words split(40, std::string(31, ' '));
+    for (Size i = 0; i < 9; ++i) split[i].resize(321);
+    for (Size i = 9; i < 18; ++i) split[i].resize(65);
+    randomize(split);
+    split.back() = "aaaa";
+    check(split);
+    split[9].resize(321, 'x');
+    check(split);
+    split[9].resize(65);
+    split[18].resize(65, 'y');
+    check(split);
     // When the text is shorter than the block count, no diagonal activates every block.
     for (Size n : {191, 192, 193, 704, 705, 1279, 1280, 1281})
         check({"ab", "ba", "abc", std::string(n, 'x'), "x" + std::string(n - 2, 'b') + "y"});

@@ -37,28 +37,79 @@ void dispatch(std::span<const Item> input, unsigned prefix, unsigned covered, un
 #else
 static_assert(host);
 
-extern "C" distances_result_t* hybrid_list(char** input, int count, unsigned threshold, bool overlap) {
+// GB10 experiment: bind the first ten OpenMP places to X925s, then ten
+// A725s. Ownership uses block ranks, so a different binding only costs time.
+struct Clusters {
+    static constexpr Size big = 10;
+    packs::Jobs scans, light;
+
+    void operator()(Acc auto const& acc, Triangle result) const {
+        const Size rank = acc[layer::block].idx().x();
+        if (rank >= big) return light.run(acc, result, rank - big);
+        scans.run(acc, result, rank);
+        // Help drain the light queue, but never leave a long scan on a slow core.
+        light.run(acc, result, onAcc::atomicAdd(acc, light.next, Size{1}));
+    }
+};
+
+enum class Split { original, oneQueue, threeWay };
+
+static distances_result_t* list(char** input, int count, unsigned threshold, bool overlap, Split split) {
     return calculate(input, count, [&](Words words, std::span<Word> ranked, Index prefix, Size workers,
                                        auto launch, Triangle result) {
-        // Only pairs with two tall words keep a warp busy for many serial ticks.
-        // Leave those to the CPU, along with every pair involving a uniform word.
         const auto longs = ranked.first(prefix);
         const auto first = std::ranges::partition_point(longs, [=](const Word& w) { return w.length > threshold; });
-        const Index covered = first - longs.begin();
+        Index covered = first - longs.begin();
+        Index end = ranked.size();
+        if (split != Split::original) {
+            // GB10 heuristics: one circle of tall pairs fits the big cores.
+            // With a denser long triangle, let the GPU do it instead and
+            // reserve up to 60% of the ranked words as packed short rows.
+            constexpr Index circle = 2 * packs::lanes + 1;
+            const bool small = covered > 1 && covered <= circle && prefix <= 2 * circle;
+            if (!small) covered = 0;
+            end -= std::min(end - prefix, small ? circle - 1 : end * 3 / 5);
+        }
         constexpr Index panel = 32 * warps::width; // One CUDA warp, including space for drain ticks.
-        if (ranked.size() < 2 || covered == ranked.size()
+        if (end < 2 || covered == end
             || ranked.front().length > std::numeric_limits<Index>::max() - panel)
             return packs::schedule(words, ranked, prefix, workers, launch);
 
         std::vector<Item> items;
-        items.reserve(ranked.size());
-        for (auto w : ranked) items.push_back({w.data, static_cast<Index>(w.length), w.index});
+        items.reserve(end);
+        for (auto w : ranked.first(end)) items.push_back({w.data, static_cast<Index>(w.length), w.index});
         dispatch(items, prefix, covered, result.count, result.distances, overlap, [&](long* mapped) {
-            if (covered > 1 || words.size() != ranked.size())
-                packs::schedule(words, ranked.first(covered), covered, workers,
-                                [&](auto blocks, auto jobs) { launch(blocks, jobs, mapped); });
+            if (covered < 2 && words.size() == end) return;
+            packs::schedule(words, ranked, covered, workers, [&](Size blocks, packs::Jobs jobs) {
+                constexpr Size big = Clusters::big;
+                if (split != Split::threeWay || workers != 2 * big) return launch(blocks, jobs, mapped);
+
+                // Long-pair tiles and short strips starting on a long text
+                // go to the X925s. The A725s get short texts and run counts.
+                auto tiles = jobs.tiles;
+                const auto light = std::ranges::partition(tiles, [](const packs::Tile& tile) {
+                    return tile.height > 1 || (tile.height && tile.texts.front().length > bits);
+                });
+                if (light.empty() || light.size() == tiles.size()) return launch(blocks, jobs, mapped);
+                alignas(getCachelineSize(api::host, deviceKind::cpu)) Size next = workers - big;
+                *jobs.next = big;
+                jobs.tiles = tiles.first(tiles.size() - light.size());
+                launch(workers, Clusters{jobs, {light, &next}}, mapped);
+            }, end - covered);
         });
     });
+}
+
+extern "C" distances_result_t* hybrid_list(char** input, int count, unsigned threshold, bool overlap) {
+    return list(input, count, threshold, overlap, Split::original);
+}
+
+extern "C" distances_result_t* one_queue(char** input, int count) {
+    return list(input, count, 320, true, Split::oneQueue);
+}
+
+extern "C" distances_result_t* three_way(char** input, int count) {
+    return list(input, count, 320, true, Split::threeWay);
 }
 #endif
 } // namespace hybrid
