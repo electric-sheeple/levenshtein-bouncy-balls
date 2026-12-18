@@ -1,7 +1,7 @@
 // The stage and the board share a perspective camera. Canvas draws the wiring;
 // the projected controls are real buttons for touch, focus and keyboard input.
 import {drawBoard} from './board.js';
-import {perspective,chipCorners} from './camera.js';
+import {orbit} from './camera.js';
 import {ends,ink} from './traffic.js';
 import {partName} from './diagram.js';
 import {labels} from './model.js';
@@ -9,9 +9,7 @@ import {labels} from './model.js';
 export const colors = {P:'#46f3cf', J:'#62bcff', L:'#be98ff', U:'#ffb15e', R:'#ff7ba0'};
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const tau = Math.PI * 2;
-const home = {distance:23, yaw:.26, pitch:.515, x:0, y:4.75, z:0, zoom:1, panX:0, panY:0};
-// Raise the decision planes behind the chip so its far edge stays visible.
-const deck=(x,y,z)=>[x*.89-.42,y+.75,z-1.28];
+const home = {distance:27, yaw:.18, pitch:.37, x:0, y:4.08, z:-.46, zoom:1, panX:0, panY:0};
 const space = {}, ordered = {};
 const levelY=i=>7.48-i*1.235;
 // Stable sockets: inactive switches remain available to change the example.
@@ -19,7 +17,7 @@ const banks=[
   [{P1:-1.88},{P2:3.15}],
   [{J1:-3.25,J3:1.86},{J2:-.1}],
   [{L1:-1.98,L3:3.13},{L2:.97,L4:4.92}],
-  [{U1:-3.33,U3:1.72,U5:4.04},{U2:-.51,U4:4.72}],
+  [{U1:-3.33,U3:1.72,U5:3.66},{U2:-.51,U4:5.12}],
   [{},{R1:-2.97,R2:2.05}]
 ];
 const layers=banks.map(rows=>rows.flatMap(row=>Object.keys(row)));
@@ -29,7 +27,7 @@ banks.forEach((rows,i)=>rows.forEach((row,front)=>{
 layers.forEach((row,i) => row.forEach((id,j) => {
   const t = 2*j/(row.length-1)-1;
   const x = t * [2.8,4.7,5.25,4.98,1.55][i];
-  const z = 1.26*Math.sin(t*4.4+i*2.7) + x*.04;
+  const z = .85*Math.sin(t*4.4+i*2.7) + x*.04;
   space[id] = [x, 7.57-i*1.22 + .085*Math.cos(j*2.8+i*1.42), z];
 }));
 const blend=(a,b,t)=>a+(b-a)*t;
@@ -37,16 +35,14 @@ function position(id,t) {
   return space[id].map((n,i)=>blend(n,ordered[id][i],t));
 }
 
-const bounds=[...chipCorners];
-for(const x of [-6.22,6.22]) for(const z of [-1.42,1.42])
-  for(const y of [levelY(0)+.16,levelY(4)-.2]) bounds.push(deck(x,y,z));
-
 function camera(view,w,h) {
-  // Reserve the top of the frame for the words, including during playback.
-  const lens=perspective(view,bounds,{
-    cx:w*(.5+view.panX),cy:h*(.56+view.panY),w:w*.90,h:h*.80,aimY:home.y
-  });
-  return {...lens,glass:(x,y,z)=>lens.project(...deck(x,y,z))};
+  // Lay out wider shelves in landscape, with more air between them in
+  // portrait. Each shelf steps back in world space, never in screen space.
+  const rise=clamp((h/w-1)*1.4,0,.5), span=clamp(w/h,1,1.22);
+  const lift=home.y*rise;
+  const lens=orbit({...view,y:view.y+lift},w,h);
+  const deck=(x,y,z)=>[x*span-.16,y*(1+rise)+.75,z-.6-.47*(y-levelY(4))];
+  return {...lens,deck,span,lift,glass:(x,y,z)=>lens.project(...deck(x,y,z))};
 }
 
 function line(ctx,a,b,color,width) {
@@ -80,16 +76,17 @@ function atmosphere(ctx,w,h,project) {
 
 // A chamfered sheet for each group of decisions. Draw the planes in
 // world space with the board's camera so they stay parallel through an orbit.
-function planes(ctx,project,model,labels,mix,place,regions,width) {
+function planes(ctx,{glass:project,span},model,labels,mix,place,regions,origin) {
   const focus=model.beat?.id[0] || (model.group?model.level:model.preview[0]);
   for(let i=layers.length-1;i>=0;i--) {
     const row=layers[i], k=row[0][0], y=levelY(i)-.12;
     const tone=colors[k];
     const bright=model.hover && !model.beat ? model.clients.some(id=>id[0]===k) : focus===k;
     const label=labels[k];
-    label.hidden=!mix;
+    const tag=project(-5.3,y,0);
+    label.hidden=!mix || (Math.abs(tag.x-origin.x)<170 && Math.abs(tag.y-origin.y)<45);
     if(!mix) continue;
-    place(label,project(width<500?-5.75:-5.34,y,0));
+    place(label,tag);
     label.style.opacity=mix;
     label.classList.toggle('lit',bright);
     label.setAttribute('aria-pressed',String(k===model.level));
@@ -118,7 +115,7 @@ function planes(ctx,project,model,labels,mix,place,regions,width) {
       const [x,,z]=ordered[id];
       ctx.beginPath();
       for(let j=0;j<=32;j++) {
-        const p=at(x+.46*Math.cos(j*tau/32),z+.46*Math.sin(j*tau/32));
+        const p=at(x+.46*Math.cos(j*tau/32)/span,z+.46*Math.sin(j*tau/32));
         ctx.lineTo(p.x,p.y);
       }
       ctx.strokeStyle=tone+(model.active.has(id)?'a0':'35');ctx.lineWidth=1.35;ctx.stroke();
@@ -168,16 +165,16 @@ function filament(ctx,hit,e,path,color,strong,active,time,alpha) {
   ctx.restore();
 }
 
-function hardwarePath(e,point,pin,sx,i,bow=0) {
+function hardwarePath(e,point,pin,scale,i,bow=0) {
   const [a,d]=e.kind==='in'?[pin,point]:[point,pin];
-  const dx=d.x-a.x,dy=d.y-a.y, bend=(i%2?1:-1)*sx*.58;
+  const dx=d.x-a.x,dy=d.y-a.y, bend=(i%2?1:-1)*scale*.58;
   // Bend sideways only. A source below its destination must never appear to
   // send the value down into another chip or above the receiving plane.
-  return [a,{x:a.x+dx*.13+bend+bow*sx,y:a.y+dy*.45},
-    {x:d.x-dx*.09-bend+bow*sx,y:d.y-dy*.45},d];
+  return [a,{x:a.x+dx*.13+bend+bow*scale,y:a.y+dy*.45},
+    {x:d.x-dx*.09-bend+bow*scale,y:d.y-dy*.45},d];
 }
 
-function wires(ctx,points,model,origin,time,{project,glass,sx,sy},mix,anchors,hit,focus,bends) {
+function wires(ctx,points,model,origin,time,{project,glass,scale},mix,anchors,hit,focus,bends) {
   hit.length=0;
   const current=model.preview;
   const f=model.beat;
@@ -192,56 +189,41 @@ function wires(ctx,points,model,origin,time,{project,glass,sx,sy},mix,anchors,hi
       bright,bright && (!f || live),time*.48+i*.641+shift,power*alpha);
     const dx=d.x-a.x,dy=d.y-a.y;
     if(from==='Words') {
-      segment([a,{x:a.x,y:a.y+sy*.54},{x:d.x,y:d.y-sy*.66},d]);
+      segment([a,{x:a.x,y:a.y+scale*.54},{x:d.x,y:d.y-scale*.66},d]);
     } else if(kind==='skip') {
       // Draw the bypass outside the stack, away from unused sockets.
       if(mix) {
         const x=6.23;
         const upper=glass(x,levelY(2)-.5,0), lower=glass(x,levelY(4)+.48,0);
-        segment([a,{x:a.x+sx,y:a.y+sy*.57},{x:upper.x,y:upper.y-sy*.67},upper],mix);
+        segment([a,{x:a.x+scale,y:a.y+scale*.57},{x:upper.x,y:upper.y-scale*.67},upper],mix);
         segment([upper,upper,lower,lower],mix,.33);
-        segment([lower,{x:lower.x,y:lower.y+sy*.65},{x:d.x+sx,y:d.y},d],mix,.66);
+        segment([lower,{x:lower.x,y:lower.y+scale*.65},{x:d.x+scale,y:d.y},d],mix,.66);
       }
       if(mix<1) {
-        const x=origin.x+sx*7.7;
+        const x=origin.x+scale*7.7;
         segment([a,{x,y:a.y+dy*.10},{x,y:d.y-dy*.04},d],1-mix);
       }
     } else if(from[0]===to[0]) {
       // Route long spans through the gap between banks instead of arching
       // into the deck above.
       const bank=ordered[from][2]===ordered[to][2]?ordered[from][2]:0;
-      const bend=blend(i%2 ? .42 : -.42,bank?-.35*bank:-.45,mix)*sy*clamp(Math.abs(dx)/sx*.47,.7,1.65);
+      const bend=blend(i%2 ? .42 : -.42,bank?-.35*bank:-.45,mix)*scale*clamp(Math.abs(dx)/scale*.47,.7,1.65);
       segment([a,{x:a.x+dx*.27,y:a.y+bend},{x:d.x-dx*.25,y:d.y+bend},d]);
     } else {
-      const bend=Math.sin(i*234)*sx*.52*(1-mix);
+      const bend=Math.sin(i*234)*scale*.52*(1-mix);
       segment([a,{x:a.x+bend,y:a.y+dy*.64},{x:d.x-bend,y:d.y-dy*.54},d]);
     }
   }
   for(const [i,e] of model.flows.entries()) {
     const pin=project(...anchors[e.part]);
-    const path=hardwarePath(e,points[e.id],pin,sx,i,bends[i]);
+    const path=hardwarePath(e,points[e.id],pin,scale,i,bends[i]);
     const bright=!focus || e.key===focus;
     filament(ctx,hit,e,path,ink[e.kind],bright,bright,time*.47+i*.3,bright?1:.21);
     if(!bright) continue;
-    glow(ctx,pin.x,pin.y,Math.min(sx*.5,36),ink[e.kind]+'90');
+    glow(ctx,pin.x,pin.y,Math.min(scale*.5,36),ink[e.kind]+'90');
     ctx.beginPath();ctx.ellipse(pin.x,pin.y,11,4,0,0,tau);
     ctx.strokeStyle=ink[e.kind];ctx.lineWidth=1.5;ctx.stroke();
   }
-}
-
-// Resolve projected label collisions in screen space, without changing the
-// order of edges or mutating the model when a camera move lines up two nodes.
-function positions(project,radius,mix) {
-  const points=Object.fromEntries(Object.keys(space).map(id=>[id,project(...position(id,mix))]));
-  const all=Object.values(points);
-  for(let k=0;k<6;k++) for(let i=0;i<all.length;i++) for(let j=0;j<i;j++) {
-    const a=all[i], b=all[j], dx=a.x-b.x,dy=a.y-b.y;
-    const len=Math.hypot(dx,dy)||.1;
-    if(len>=radius) continue;
-    const push=(radius-len)*.51/len;
-    a.x+=dx*push; b.x-=dx*push; a.y+=dy*push; b.y-=dy*push;
-  }
-  return points;
 }
 
 // Perspective can squeeze two labels on the far edge of a chip together.
@@ -304,6 +286,8 @@ export function createSky(box,actions) {
   function annotate() {
     const show=width>=630 && model.flows.length<=3;
     tags.forEach(el=>el.hidden=true);
+    // Do not reroute the curves under the pointer during an orbit.
+    if(drag&&dragged) return;
     bends.length=0;
     if(!show || !model.flows.length) return;
     const parent=box.getBoundingClientRect();
@@ -326,7 +310,7 @@ export function createSky(box,actions) {
       // that can make an input look as though it feeds a different decision.
       let best=Infinity, label;
       for(const bow of [0,.8,-.8,1.6,-1.6,2.4,-2.4,3.2,-3.2]) {
-        const at=curve(...hardwarePath(e,layout[e.id],pin,lens.sx,i,bow));
+        const at=curve(...hardwarePath(e,layout[e.id],pin,lens.scale,i,bow));
         let score=Math.abs(bow), spot;
         for(let j=2;j<=18;j++) {
           const ratio=j/20, p=at(e.kind==='in'?ratio:1-ratio);
@@ -348,10 +332,10 @@ export function createSky(box,actions) {
   }
   function paintBase() {
     lens=camera(view,width,height);
-    const {project,sx,sy}=lens;
+    const {project,scale}=lens;
     atmosphere(bg,width,height,project);
     regions.length=0;
-    anchors=drawBoard(bg,project,{...model.target,active:model.parts,hover:model.hover,scale:sx,regions});
+    anchors=drawBoard(bg,project,{...model.target,active:model.parts,hover:model.hover,scale,regions});
     for(const id of Object.keys(chips)) chips[id].hidden=!(id in anchors);
     const pins=[];
     for(const [id,p] of Object.entries(anchors)) {
@@ -368,16 +352,16 @@ export function createSky(box,actions) {
     }
     for(const pin of pins) {
       pin.w=pin.el.offsetWidth;pin.h=pin.el.offsetHeight;
-      pin.y+=Math.min(14,sy*.23);
+      pin.y+=Math.min(14,scale*.23);
     }
     separatePins(pins);
     for(const pin of pins) place(pin.el,pin);
-    planes(bg,lens.glass,model,labelsByLevel,mix,place,regions,width);
-    const radius=clamp(Math.min(sx,sy)*1.12,width<=620?35:48,61);
-    layout=positions(lens.glass,blend(radius,width<=620?32:44,mix),mix);
-    const compact=mix>.5 && height<600;
-    box.classList.toggle('compact-planes',compact);
-    const showNames=width>650 && (compact || height>510) && Math.abs(view.yaw)<.61;
+    origin={x:width/2,y:clamp(height*.065,29,60)};
+    planes(bg,lens,model,labelsByLevel,mix,place,regions,origin);
+    // Keep every switch at its socket, even when two line up in projection.
+    layout=Object.fromEntries(Object.keys(space).map(id=>[id,lens.glass(...position(id,mix))]));
+    const compact=height<600;
+    const showNames=width>650 && Math.abs(view.yaw)<.61;
     for(const [id,p] of Object.entries(layout)) {
       const el=nodes[id];
       place(el,p);
@@ -387,11 +371,9 @@ export function createSky(box,actions) {
       const clear=!Object.values(layout).some(q =>
         q!==p && q.y>p.y+2 && q.y<p.y+gap && Math.abs(q.x-p.x)<56);
       el.classList.toggle('named',showNames && clear);
-      el.classList.toggle('crowded',mix>.5 && (!clear || width<=650));
     }
     // Anchor the input to the viewport, including during close inspection.
     // The tangle and board still use a single shared perspective camera.
-    origin={x:width/2,y:clamp(height*.065,29,60)};
     place(problem,origin);
     const cursor=problem.querySelector('.reading');
     letter=null;
@@ -423,13 +405,13 @@ export function createSky(box,actions) {
       baseDirty=true;
     }
     if(baseDirty) paintBase();
-    const {project,sx,sy}=lens;
+    const {scale}=lens;
     if(motion) time+=dt;
     const points={};
     for(const [id,p] of Object.entries(layout)) {
       // Bob around the projected equilibrium without moving a pointer target.
       const el=nodes[id], phase=.86*time+space[id][0]*.47+space[id][1]*.6;
-      const offset=(1-mix)*Math.min(sy*.04,2.4)*Math.sin(phase);
+      const offset=(1-mix)*Math.min(scale*.04,2.4)*Math.sin(phase);
       points[id]={x:p.x,y:p.y+offset};
       el.firstElementChild.style.transform='translateY('+offset+'px)';
     }
@@ -498,15 +480,26 @@ export function createSky(box,actions) {
     if(!drag || drag.id!==e.pointerId) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(!dragged && Math.abs(dx)+Math.abs(dy)<5) return;
-    if(!dragged) {indicate(null);box.setPointerCapture(e.pointerId); actions.manual(); dragged=true}
-    travel=14;
+    if(!dragged) {
+      indicate(null);box.setPointerCapture(e.pointerId);actions.manual();
+      goal={...drag.from};dragged=true;
+    }
     const from=drag.from;
-    if(drag.pan) {pan(from.panX+dx/width,from.panY+dy/height);return}
-    goal.yaw=clamp(from.yaw+dx*.005,-1.23,1.23);
-    goal.pitch=clamp(from.pitch-dy*.004,.10,.95);
+    if(drag.pan) pan(from.panX+dx/width,from.panY+dy/height);
+    else {
+      // Drag the near side with the pointer. Pivot and lens stay fixed.
+      goal.yaw=clamp(from.yaw-dx*.005,-1.23,1.23);
+      goal.pitch=clamp(from.pitch+dy*.004,.26,.68);
+    }
+    // Ease automatic moves only; manual drags should not coast on release.
+    view={...goal};baseDirty=true;
     schedule();
   });
-  const release=e=>{if(drag?.id===e.pointerId) drag=null};
+  const release=e=>{
+    if(drag?.id!==e.pointerId) return;
+    drag=null;
+    if(dragged) {baseDirty=true;schedule()}
+  };
   box.addEventListener('pointerup',release);
   box.addEventListener('pointercancel',release);
   box.addEventListener('contextmenu',e=>e.preventDefault());
@@ -567,16 +560,16 @@ export function createSky(box,actions) {
       // Gentle swings around the whole scene. Only explicit Focus zooms in.
       const stage='PJLUR'.indexOf(id[0]);
       travel=1.65;
-      goal={...home,yaw:[-.24,-.14,.055,.23,.32][stage],pitch:.44+.015*stage};
+      goal={...home,yaw:[-.2,-.12,.025,.14,.24][stage],pitch:.345+.013*stage};
       schedule();
     },
     focus(id) {
       travel=7;
-      const [x,y,z]=space[id]?deck(...position(id,flat)):anchors[id];
+      const [x,y,z]=space[id]?lens.deck(...position(id,flat)):anchors[id];
       const step='PJLUR'.indexOf(id[0]);
       const near=step<0;
-      goal={...home,x:x*.73,y:near?1.05:y*.72+1.12,z:z*.6,
-        pitch:near ? .76 : .26+.049*step,yaw:clamp(x*.09+(step%2 ? .21 : -.19),-.65,.65),
+      goal={...home,x,y:y-lens.lift,z,
+        pitch:near ? .64 : .26+.049*step,yaw:clamp(x*.09+(step%2 ? .21 : -.19),-.65,.65),
         zoom:near?1.57:1.55};
       schedule();
     },

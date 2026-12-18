@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {defaultPair, examples, getPath, setCaptures, labels, rankedPaths, shapes, sourceSections, targets} from '../docs/map/model.js';
 import {traffic} from '../docs/map/traffic.js';
 import {parts} from '../docs/map/diagram.js';
-import {chipCorners, perspective} from '../docs/map/camera.js';
+import {chipCorners, orbit, perspective} from '../docs/map/camera.js';
 import {framePanel, lesson, strip} from '../docs/map/trace.js';
 import {recorded} from '../docs/map/record.js';
 
@@ -115,13 +115,36 @@ for (const id of ['ryzen-1','ryzen-16','i9-1','i9-16']) {
 }
 assert.deepEqual(kinds, new Set(Object.keys(shapes)));
 
-// Equal segments at different depths must converge, not stay parallel.
+// In Flight a unit square facing the eye must stay square and the same size
+// through an orbit, even on a wide or tall viewport. Only depth scales it.
+const close = (a,b) => assert.ok(Math.abs(a-b) < 1e-9, a + ' != ' + b);
+for (const [w,h] of [[1037,649],[390,501]]) {
+  const view = {x: 0, y: 4, z: -1, distance: 27, panX: .1, panY: -.05, zoom: 1.2};
+  const front = orbit({...view, yaw: 0, pitch: 0}, w, h);
+  const pivot = front.project(view.x, view.y, view.z);
+  for (const yaw of [-1.23, 0, .18, 1.23]) for (const pitch of [.26, .37, .68]) {
+    const camera = orbit({...view, yaw, pitch}, w, h);
+    const a = Math.sin(yaw), b = Math.cos(yaw), c = Math.sin(pitch), d = Math.cos(pitch);
+    for (const depth of [-2, 0, 2]) {
+      const factor = view.distance / (view.distance - depth);
+      for (const [right, up] of [[0,0],[1,0],[0,1],[1,1]]) {
+        const r = depth*d - up*c;
+        const p = camera.project(view.x + right*b + r*a, view.y + up*d + depth*c, view.z - right*a + r*b);
+        close(p.s, factor);
+        close(p.x, pivot.x + right*front.scale*factor);
+        close(p.y, pivot.y - up*front.scale*factor);
+      }
+    }
+  }
+}
+
+// Explorer keeps the separate, fitted chip thumbnail.
 const viewport = {w: 600, h: 320, cx: 300, cy: 160};
 const {project} = perspective({yaw: 0, pitch: 0, distance: 10}, chipCorners, viewport);
 const span = z => project(2, 0, z).x - project(-2, 0, z).x;
 assert.ok(Math.abs(span(2) / span(-2) - 1.5) < 1e-10);
-for (const yaw of [-1.23, 0, 0.26, 1.23]) {
-  const camera = perspective({yaw, pitch: 0.515, distance: 23}, chipCorners, viewport);
+for (const yaw of [-1.23, 0, 0.25, 1.23]) {
+  const camera = perspective({yaw, pitch: 0.6, distance: 11.5}, chipCorners, viewport);
   for (const p of chipCorners) {
     const {x, y} = camera.project(...p);
     assert.ok(x >= -1e-9 && x <= viewport.w + 1e-9 && y >= -1e-9 && y <= viewport.h + 1e-9);
