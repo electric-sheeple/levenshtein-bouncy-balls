@@ -1,479 +1,423 @@
-import { choices } from './choices.js';
-import { packed } from './packed.js';
-import { scene, hardware, partName } from './diagram.js';
-import { method, related, packedSource } from './notes.js';
-import { createFlight } from './flight.js';
+import {machines,targets,modes,examples,shapes,levels,labels,getPath,findPath,sourceSections} from './model.js';
+import {diagram,graphFocus,branchPath,pathOptions,alternatives,binding,comparison,cutaway} from './graph.js';
+import {traffic,flowChip,ends} from './traffic.js';
+import {icon} from './icons.js';
+import {createSky,colors} from './sky.js';
+import {chipPanel,chipSummary} from './chips.js';
+import {parts,partName} from './diagram.js';
+import {lesson,strip,framePanel} from './trace.js';
+import {times} from './times.js';
 
-const $ = s => document.querySelector(s);
-const main = $('#main');
-const root = 'https://github.com/electric-sheeple/levenshtein-bouncy-balls';
-const source = path => root + '/blob/eb39f00bd5ee50e8f0efc6625e5bc17d4e33af9e/' + path;
-const routes = {a1: 'Pattern bands', b: 'Pair tiles', a2: 'Block wavefront', c: 'Numeric tiles', mp: 'MyersPacked'};
-const stages = {P: 'Pairs', J: 'Jobs', L: 'Lanes', U: 'Update', R: 'Result'};
-const devices = {
-  ryzen: ['Ryzen 9 9950X3D', 1, 8, 16], i9: ['Core i9-10980XE', 1, 8, 16],
-  gb10: ['GB10 · Arm CPU', 1, 10, 20], ada: ['RTX 2000E Ada'], titan: ['TITAN RTX'], 'gb10-gpu': ['GB10 GPU']
-};
-const targets = {};
-for (const [device, [name, ...counts]] of Object.entries(devices)) {
-  for (const count of counts.length ? counts : [0]) {
-    const id = count ? device + '-' + count : device;
-    const label = device === 'gb10' ? (count === 20 ? 'GB10 · X925 first' : 'GB10 · X925') : name;
-    targets[id] = {device, name, count, label, gpu: !count, id};
+const $=q=>document.querySelector(q);
+const main=$('#main'), views={explorer:'Explorer',flight:'Flight',times:'Measurements',source:'Source'};
+const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');
+let data,source,path,links,trace,sky,disconnect,timer,toastTimer,previous;
+let state,playing=false,following=!motionQuery.matches,pan=false,motion=!motionQuery.matches;
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const valid=(map,v,def)=>Object.hasOwn(map,v)?v:def;
+const bound=(n,max)=>Math.max(0,Math.min(Number.parseInt(n,10)||0,max));
+const current=()=>path.steps.find(s=>s.id===state.id);
+const flying=()=>state.view==='flight';
+const frame=()=>state.frame===null?null:trace.frames[state.frame];
+const readingMask=()=>state.pin?Boolean(links.index[state.flow]?.lookup):Boolean(frame()?.compare);
+const signals=s=>links.hardware[s.id].filter(e=>e.lookup===readingMask());
+const stepById=id=>path.steps.find(s=>s.id===id);
+const cmd=(id,name,art,txt='')=>'<button type="button" data-command="'+id+'" title="'+name+'" aria-label="'+name+'">'+(art?icon(art):'')+txt+'</button>';
+const opt=(v,text,chosen)=>'<option value="'+v+'" '+(v===chosen?'selected':'')+'>'+text+'</option>';
+
+function notify(s) {
+  $('#toast').textContent=s;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>$('#toast').textContent='',3500);
+}
+function setPath(p) {
+  path=p;
+  links=traffic(p);
+  trace=lesson(p);
+}
+function read() {
+  const [view,query]=location.hash.slice(1).split('?'), q=new URLSearchParams(query);
+  if(q.has('route')||q.has('choice')||['decisions','benchmarks','related','method'].includes(view)) {
+    location.replace('classic/'+location.hash);
+    return;
   }
-}
-const targetTitle = t => t.label + (t.gpu ? ' · CUDA' : ' · ' + t.count + (t.count === 1 ? ' worker' : ' workers'));
-const scopes = {probe: 'Controlled comparison', bundle: 'Combined changes', work: 'Work count or dependency'};
-const nav = ['explorer', 'flight', 'decisions', 'benchmarks', 'related', 'method'];
-const titles = ['Levenshtein, lane by lane', 'Algorithm flight', 'Decision index', 'Benchmarks', 'MyersPacked', 'How to read the map'];
-const choiceById = Object.fromEntries(choices.map(c => [c.id, c]));
-const fmt = n => n.toFixed(2);
-const tag = id => `<span class="code route-${id}">${id.toUpperCase()}</span>`;
-const option = (id, name, active) => `<option value="${id}"${active === id ? ' selected' : ''}>${name}</option>`;
-const options = (values, active) => Object.entries(values).map(([v,n]) => option(v,n,active)).join('');
-const cpuOnly = ['J2','J3','J4','J5','J6','L1','L2','L3','L5','L6','U4','U5','U6'];
-const gpuOnly = ['J7','L7'];
-const supportsRoute = (r, gpu) => !gpu || ['a2','c','mp'].includes(r);
-const applicable = (c, r, gpu) => r === 'mp' ? Boolean(packed[c.id]?.[gpu ? 'gpu' : 'cpu']) :
-  c.routes.includes(r) && supportsRoute(r, gpu) && !(gpu ? cpuOnly : gpuOnly).includes(c.id);
-const unavailable = (c, gpu) => packed[c.id] ? (gpu ? 'CPU only' : 'GPU only') : 'Not mapped';
-function forRoute(c, route, gpu) {
-  const mp = packed[c.id];
-  if (route !== 'mp' || !mp) return c;
-  return {...c, ...mp, parts: (gpu && mp.gpuParts) || mp.parts || c.parts};
-}
-const icons = {
-  cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6"/>',
-  next: '<path d="M7 5l9 7-9 7zM18 5v14"/>', prev: '<path d="M17 5l-9 7 9 7zM6 5v14"/>',
-  play: '<path fill="currentColor" d="M7 4l12 8-12 8z"/>', pause: '<path stroke-width="4" d="M8 5v14m8-14v14"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/>',
-  close: '<path d="M5 5l14 14m0-14L5 19"/>',
-  book: '<path d="M8 7l-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',
-  chart: '<path d="M3 20h18M6 15V9m6 6V4m6 11v-4"/>',
-  flag: '<path d="M5 21V4C10 1 14 7 20 4v10c-6 3-10-3-15 0"/>'
-};
-const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[id]}</svg>`;
-let data, state, current, tick, timer, feedback, flight;
-const findChoice = (id, route, target) => {
-  const match = c => applicable(c,route,target.gpu);
-  if (Object.hasOwn(choiceById,id) && match(choiceById[id])) return id;
-  const preferred = {a1:'L1', b:'L3', a2:'L4', c:target.gpu ? 'L7' : 'L6', mp:target.gpu ? 'L4' : 'L6'}[route];
-  const same = choices.filter(c => match(c) && c.id[0] === id?.[0]);
-  return same.find(c => c.id === preferred)?.id || same[0]?.id || preferred;
-};
-
-function readState() {
-  const [section, raw] = location.hash.slice(1).split('?');
-  const p = new URLSearchParams(raw);
-  const target = Object.hasOwn(targets, p.get('target')) ? targets[p.get('target')] : targets['ryzen-16'];
-  const requested = choiceById[p.get('choice')];
-  const r = p.get('route') || requested?.routes?.find(id => supportsRoute(id,target.gpu));
-  const route = Object.hasOwn(routes,r) && supportsRoute(r, target.gpu) ? r : target.gpu ? 'a2' : 'b';
-  return {page: nav.includes(section) ? section : nav[0], target: target.id, route,
-    choice: findChoice(p.get('choice'), route, target), mode: p.get('mode')==='repeat' ? 'repeat' : 'changed', input: p.get('input') === 'letters' ? 'letters' : 'words',
-    layout: p.get('layout')==='1'?'1':'', relative: p.get('relative') === '1' ? '1' : '', probe: p.get('probe') || '', step: p.get('step') || '',
-    view: section === 'flight' && p.get('view')==='tangle' ? 'tangle' : '',
-    trial: section === 'flight' && /^[0-3]$/.test(p.get('trial')) ? p.get('trial') : ''};
-}
-function href(change) {
-  const {page, ...params} = {...state, ...change};
-  if (page !== 'flight') { delete params.trial; delete params.view; }
-  return '#' + page + '?' + new URLSearchParams(Object.entries(params).filter(([,v]) => v !== ''));
-}
-function go(change, scroll = false) {
-  const focus = document.activeElement;
-  const restore = focus?.id || '';
-  const token = ['route','stage','mode'].find(k => focus?.dataset[k]);
-  history.pushState(null, '', href({probe:'',step:'', layout:'',...change}));
+  setPath(getPath(targets[valid(targets,q.get('target'),'ryzen-1')],valid(examples,q.get('case'),'short')));
+  const id=q.get('step'), part=q.get('chip');
+  const value=q.has('frame')?bound(q.get('frame'),trace.frames.length-1):null;
+  state={view:valid(views,view,'explorer'),id:stepById(id)?id:trace.frames[value]?.id||'L1',
+    frame:value,part:Object.hasOwn(parts,part)&&(path.target.gpu||part!=='host')?part:null,
+    level:valid(levels,q.get('level'),null),flow:valid(links.index,q.get('flow'),null),
+    layout:q.get('layout')==='tangle'?'tangle':'planes',list:valid(data.lists,q.get('list'),'standard'),
+    input:q.get('input')==='letters'?'letters':'words',pin:q.get('pin')==='1'};
+  if(state.flow) state.id=links.index[state.flow].id;
+  if(state.part||state.level||state.flow) state.pin=true;
+  if(frame()&&!state.pin) state.id=frame().id;
+  state.section=view==='source'?bound(q.get('section'),sourceSections(path,current()).length-1):0;
+  previous=null;playing=false;
   render();
-  if (scroll) window.scrollTo(0,0);
-  else if (restore) document.getElementById(restore)?.focus({preventScroll:true});
-  else if (token) document.querySelector(`[data-${token}="${focus.dataset[token]}"]`)?.focus({preventScroll:true});
 }
-function choiceLink(c, route = state.route, target = targets[state.target]) {
-  if (!applicable(c,route,target.gpu)) {
-    if (applicable(c,route,!target.gpu)) target = target.gpu ? targets['ryzen-16'] : targets.ada;
-    else {
-      if (!c.routes.some(r=>applicable(c,r,target.gpu))) target = target.gpu ? targets['ryzen-16'] : targets.ada;
-      route = c.routes.find(r=>applicable(c,r,target.gpu));
-    }
+function href(view=state.view) {
+  const q=new URLSearchParams({target:path.target.id,case:path.key,step:state.id});
+  const section=state.view==='source'?state.section:readingMask()?1:0;
+  if(view==='source'&&section) q.set('section',section);
+  for(const [key,value] of Object.entries({frame:state.frame,chip:state.part,level:state.level,flow:state.flow,
+    layout:state.layout==='tangle'?'tangle':null,pin:state.pin?'1':null,
+    list:state.list==='standard'?null:state.list,input:state.input==='letters'?'letters':null})) {
+    if(value!=null) q.set(key,value);
   }
-  return href({page:'explorer', choice:c.id, route, target:target.id, probe:'',step:'',layout:''});
+  return '#'+view+'?'+q;
 }
-const inputs = () => `<label class="picker">Input<select id="input">
-  ${options({words:'Words', letters:'Random letters'}, state.input)}</select></label>`;
-function filters(t) {
-  const workers = devices[t.device].slice(1);
-  return `<div class="filters"><label class="picker">Hardware<select id="device">
-    ${['CPU','GPU'].map((type,i) => `<optgroup label="${type}">${Object.entries(devices)
-      .filter(([,v])=> (v.length === 1) === Boolean(i)).map(([k,[name]])=>option(k,name,t.device)).join('')}</optgroup>`).join('')}
-    </select></label>
-    ${t.gpu ? '' : `<label class="picker">Workers<select id="workers">${workers.map(n=>option(n,n,t.count)).join('')}</select></label>`}
-    ${inputs()}</div>`;
-}
-
-function warmup() {
-  const repeat = state.mode === 'repeat';
-  return `<div class="warmup"><b>Warm-up</b><div role="group" aria-label="List used for warm-up">
-    <button data-mode="changed" aria-pressed="${!repeat}">Changed list</button>
-    <button data-mode="repeat" aria-pressed="${repeat}">Same list</button>
-    </div><span>${repeat ? 'Repeat call: MP reuses its plan and, on GPU, some answers.' :
-      'Reversing each word makes MP rebuild its plan.'} <a href="${href({page:'method'})}">Why?</a></span></div>`;
-}
-
-function race(t) {
-  const results = data.runs[state.mode][t.id][state.input];
-  const best = Math.min(...Object.keys(routes).map(r=>results[r] ?? Infinity));
-  return `<div class="routes" role="group" aria-label="Select an implementation. Times per list; lower is better">
-    ${Object.entries(routes).map(([r,title]) => {
-      const time = results[r];
-      return `<button data-route="${r}" class="route-${r}" aria-pressed="${state.route === r}" ${time ? '' : 'disabled'}>
-        ${tag(r)}<span class="route-name">${title}</span>
-        <span class="time">${time ? fmt(time)+' <small>µs</small>' : '<small>CPU only</small>'}</span>
-        ${time === best ? `<span class="fast${time>=100?' compact':''}" title="Lowest time">${icon('flag')} Lowest</span>` : ''}</button>`;
-    }).join('')}</div>`;
-}
-
-function explorer(t) {
-  const r = state.route, choice = forRoute(choiceById[state.choice],r,t.gpu);
-  const available = choices.filter(c => applicable(c,r,t.gpu));
-  current = scene(choice, r, t, state.layout==='1');
-  tick = state.step !== '' && Number.isInteger(+state.step) && +state.step >= 0 && +state.step <= current.max
-    ? +state.step : current.initial;
-  const group = choice.id[0];
-  const width = t.gpu ? '32-thread warps' : (t.device === 'gb10' ? '128-bit' : '512-bit') + ' SIMD';
-  return `<div class="heading"><div><h1>Levenshtein, lane by lane<span>.</span></h1>
-    <p>Pick a route. Times cover all 2,556 pairs of 72 words.</p></div>${filters(t)}</div>
-    ${warmup()}${race(t)}
-    <div class="workspace route-${r}">
-      <section class="algorithm" aria-label="Algorithm example">
-        <div class="steps" role="group" aria-label="Algorithm stage">
-          ${Object.entries(stages).map(([k, name]) =>
-            `<button data-stage="${k}" aria-pressed="${k===group}" ${available.some(c=>c.id[0]===k) ? '' : 'disabled'}>${name}</button>`).join('')}
-        </div>
-        <div class="paper">
-          <div class="plot-title"><h2>${current.title}</h2>${current.layouts
-            ? `<select id="layout" aria-label="Illustrated layout">${options(current.layouts,state.layout||'0')}</select>`
-            : '<span class="meta">Illustration</span>'}</div>
-          <div class="scroll-plot"><svg id="plot" role="img" aria-label="${current.title}" viewBox="0 0 680 226"></svg></div>
-        </div>
-        <div class="playback">
-          <button id="play" aria-label="Play example">${icon('play')}</button>
-          <button id="prev" aria-label="Previous step">${icon('prev')}</button>
-          <button id="next" aria-label="Next step">${icon('next')}</button>
-          <input type="range" min="0" max="${current.max}" id="scrub" aria-label="Example step" value="${tick}">
-          <output id="position" for="scrub"></output>
-        </div>
-        <p class="caption">${current.caption}</p>
-      </section>
-      <section class="hardware" aria-label="Hardware map">
-        <div class="plot-title"><h2>${icon('cpu')} Hardware map</h2><span class="meta">${t.gpu?'GPU':'CPU'}</span></div>
-        <p>${t.label} · ${width}</p>
-        <div class="chip">${hardware(choice,t,r)}</div>
-        <p class="key"><i></i>Highlighted for ${choice.id}. Select a component to explore.</p>
-      </section>
-    </div>
-    <section class="inspect route-${r}">
-      <div class="choice-pick">
-        <label for="choice">${icon('list')} Decision</label>
-        <select id="choice">${Object.entries(stages).map(([k,title]) => {
-          const opts = (r === 'mp' ? choices : available).filter(c=>c.id[0]===k).map(c =>
-            applicable(c,r,t.gpu) ? option(c.id,c.id+' · '+c.title,choice.id)
-            : `<option disabled>${c.id} · ${c.title} (${unavailable(c,t.gpu)})</option>`).join('');
-          return opts ? `<optgroup label="${title}">${opts}</optgroup>` : '';
-        }).join('')}</select>
-        ${r === 'mp' ? `<span class="muted">${available.length} of 27 mapped on ${t.gpu?'GPU':'CPU'}</span>` : ''}
-        <a href="${href({page:'decisions'})}">All 27 decisions</a>
-      </div>
-      <div class="story">
-        <div><h2>${choice.question}</h2><p>${choice.explanation}</p>
-        <h3>Where hardware matters</h3><p>${choice.hardware}</p>
-        <div class="links">${choice.sources.map(([label, path])=>`<a href="${r === 'mp' ? packedSource+'#'+path : source(path)}">${icon('book')}${label}</a>`).join('')}</div>
-        </div><div id="evidence">${evidence(choice,t)}</div>
-      </div>
-    </section>
-    <div class="under">Route times are medians for the full list, not animation speeds. Lower is better.
-      <a href="${source(data.sources[state.mode])}">Matched TSV</a> · <a href="${href({page:'method'})}">Method</a></div>`;
-}
-
-function timingBar(label, value, max) {
-  return `<div class="bar"><span>${label}</span><b>${fmt(value)} µs</b>
-    <i><s style="width:${value/max*100}%"></s></i></div>`;
-}
-
-function packedEvidence(t) {
-  const value = mode => data.runs[mode][t.id][state.input].mp;
-  const max = Math.max(value('changed'),value('repeat'));
-  return `<h3>${icon('chart')} MyersPacked · whole call</h3>
-    <p>${targetTitle(t)} · ${state.input==='words'?'words':'random letters'}</p>
-    ${timingBar('Changed list', value('changed'), max)}
-    ${timingBar('Same list', value('repeat'), max)}
-    <p>These times compare warm-ups, not a switch for this decision.
-    ${t.gpu ? 'With identical input MP can reuse prepared masks and replay the host’s shortcut answers. The kernels still scan unresolved pairs.'
-    : 'With identical input MP can reuse its batches, masks and shortcut metadata. It still runs the scans.'}</p>
-    <div class="links"><a href="${source(data.sources.changed)}">Changed TSV</a>
-      <a href="${source(data.sources.repeat)}">Same TSV</a>
-      <a href="${href({page:'related'})}">@psychocoderHPC · PR #9</a></div>`;
-}
-
-function evidence(c,t) {
-  if (state.route === 'mp') return packedEvidence(t);
-  const list = data.probes[c.id] || [];
-  if (!list.length) return `<h3>What we can count</h3><p>${c.evidence}</p>
-    <p class="muted">No timing isolates this decision. The route times above include other changes.</p>`;
-  const defaultRow = list.find(p => p.target===t.id && p.route===state.route) ||
-    list.find(p => p.route===state.route && targets[p.target].device===t.device) ||
-    list.find(p => p.route===state.route) || list[0];
-  const row = list[+state.probe] && state.probe ? list[+state.probe] : defaultRow;
-  const [a,b] = row[state.input];
-  const diff = (b/a-1)*100;
-  const bar = (label,v) => timingBar(label,v,Math.max(a,b));
-  return `<div class="line"><h3>${icon('chart')} ${scopes[row.kind]}</h3>
-      <span class="delta">${diff>0?'+':''}${diff.toFixed(1)}% time</span></div>
-    <p>${state.input==='letters'?'<strong>Words baseline:</strong> ':''}${c.evidence}</p>
-    <label class="probe-label">Probe · ${state.input==='words'?'words':'random letters'}<select id="probe">${list.map((p,i)=>
-      option(i, p.route.toUpperCase()+' · '+targetTitle(targets[p.target])+
-      (p.build ? ' · '+p.note : list.filter(k=>k.target===p.target && k.route===p.route).length>1 ? ' · '+(c.id==='J6'?p.after:p.before):''),list.indexOf(row))).join('')}</select></label>
-    ${bar(row.before,a)}${bar(row.after,b)}
-    <p class="muted">${row.target!==t.id || row.route!==state.route ? 'Separate configuration from the selected route. ' : ''}
-    ${row.note || 'Earlier variants, not the matched race above.'}</p>
-    <details><summary>Measurement source</summary><p>${row.rounds} round${row.rounds===1?'':'s'} · ${row.variants.map(s=>'<code>'+s+'</code>').join(' vs ')}
-      ${row.build?' · '+row.build:''}</p>
-      ${[row.source,row.source2].filter(Boolean).map(s=>`<a href="${source(s)}">${s}</a>`).join('<br>')}</details>`;
-}
-
-const phone = matchMedia('(max-width: 560px)');
-function draw(move = false) {
-  const plot = $('#plot');
-  const compact = phone.matches && current.tracks;
-  plot.setAttribute('viewBox', compact ? '0 0 486 226' : '0 0 680 226');
-  plot.classList.toggle('tracks', !!current.tracks);
-  plot.innerHTML = current.draw(tick, move && !matchMedia('(prefers-reduced-motion: reduce)').matches, compact);
-  $('#scrub').value = tick;
-  $('#scrub').style.setProperty('--pos', 100 * tick/current.max + '%');
-  $('#plot').setAttribute('aria-label', current.title + ', step ' + tick + ' of ' + current.max + '. ' + current.caption);
-  $('#position').textContent = (current.tracks ? 'Tick ' : 'Step ') + tick + ' / ' + current.max;
-  $('#prev').disabled = tick === 0;
-  $('#next').disabled = tick === current.max;
-}
-function stop() {
-  clearInterval(timer);
-  timer = null;
-  if ($('#play')) {
-    $('#play').innerHTML = icon('play');
-    $('#play').setAttribute('aria-label','Play example');
-  }
-}
-function play() {
-  if (timer) { stop(); return; }
-  $('#play').innerHTML = icon('pause');
-  $('#play').setAttribute('aria-label','Pause example');
-  const step = () => { tick = (tick+1) % (current.max+1); draw(true); };
-  step();
-  timer = setInterval(step, 750);
-}
-
-function decisionRows(items, route = '', target = targets[state.target]) {
-  return items.map(c => {
-    const mp = route === 'mp';
-    const inactive = mp && !applicable(c,'mp',target.gpu);
-    const question = forRoute(c,route,target.gpu).question;
-    const label = inactive ? unavailable(c,target.gpu) :
-      mp ? 'Mapped in source' : scopes[c.scope];
-    const badges = mp ? ['mp'] : [...c.routes, ...(!route && packed[c.id] ? ['mp'] : [])];
-    const body = `<span class="key-id">${c.id}</span>
-      <span class="decision-name"><b>${c.title}</b><span>${question}</span></span>
-      <span class="tags">${badges.map(tag).join('')}</span><span class="scope">${label}</span>`;
-    const linkRoute = route || c.routes.find(r=>applicable(c,r,target.gpu)) || c.routes[0];
-    return inactive ? `<div class="decision inactive" aria-disabled="true">${body}</div>`
-      : `<a href="${choiceLink(c,linkRoute,target)}" class="decision">${body}</a>`;
-  }).join('');
-}
-function decisions() {
-  const mp = state.route === 'mp';
-  return `<div class="heading"><div><h1>Decision index<span>.</span></h1>
-    <p>Open any choice to see the algorithm, hardware and evidence together.</p></div></div>
-    <div class="tools"><input type="search" id="search" placeholder="Search 27 decisions" aria-label="Search decisions">
-      <select id="filter-route" aria-label="Filter by route"><option value="">All routes</option>
-      ${Object.entries(routes).map(([k,n])=>option(k,k.toUpperCase()+' · '+n,mp?'mp':'')).join('')}</select>
-      <select id="filter-scope" aria-label="Filter by evidence"><option value="">All evidence</option>${options(scopes)}</select>
-      <select id="filter-backend" aria-label="MyersPacked backend">${options({cpu:'MP · CPU',gpu:'MP · GPU'},targets[state.target].gpu?'gpu':'cpu')}</select>
-    </div><div id="catalog"></div>`;
-}
-function filter() {
-  const term = $('#search').value.toLowerCase().trim(), r = $('#filter-route').value, mp = r === 'mp';
-  const scope = $('#filter-scope').value, gpu = $('#filter-backend').value === 'gpu';
-  $('#filter-scope').hidden = mp;
-  $('#filter-backend').hidden = !mp;
-  const selected = targets[state.target];
-  const target = !mp || selected.gpu === gpu ? selected : gpu ? targets.ada : targets['ryzen-16'];
-  const matches = choices.filter(c => {
-    if (!mp && ((r && !c.routes.includes(r)) || (scope && scope!==c.scope))) return false;
-    const item = forRoute(c,r,gpu);
-    return [c.id,c.title,item.question,item.explanation,item.hardware,...item.parts,mp ? '' : c.evidence]
-      .join(' ').toLowerCase().includes(term);
-  });
-  const help = mp ? `<p class="muted">Grey decisions have no direct mapping on this backend. Active decisions describe the source, not isolated timing probes.</p>` : '';
-  const groups = Object.entries(stages).map(([k,title]) => {
-    const items = matches.filter(c=>c.id[0]===k);
-    return items.length ? `<h2>${title}</h2><div class="directory">${decisionRows(items,r,target)}</div>` : '';
-  }).join('');
-  $('#catalog').innerHTML = help + (groups || '<p role="status">No decisions match. Try another word or filter.</p>');
-}
-function component(id) {
-  const modal = $('#components'), t = targets[state.target];
-  const here = choices.filter(c=>applicable(c,state.route,t.gpu) && forRoute(c,state.route,t.gpu).parts.includes(id));
-  const mp = state.route === 'mp';
-  const other = choices.filter(c=>c.parts.includes(id) && !applicable(c,state.route,t.gpu) &&
-    (mp || c.routes.some(r=>applicable(c,r,t.gpu))));
-  modal.innerHTML = `<div class="line"><h2 id="component-title">${partName(id,t.gpu)}</h2>
-      <button id="close" aria-label="Close">${icon('close')}</button></div>
-    <p>Select a decision to highlight its stage and the parts it uses.</p>
-    ${here.length ? '<h3>On route '+state.route.toUpperCase()+'</h3>'+decisionRows(here,state.route) : ''}
-    ${other.length ? (mp ? '<h3>Not mapped on this backend</h3>'+decisionRows(other,'mp')
-      : '<h3>On other routes</h3>'+decisionRows(other)) : ''}`;
-  if (timer) stop();
-  modal.showModal();
-  modal.scrollTop = 0;
-  $('#close').onclick = () => modal.close();
-}
-
-function benchmarks() {
-  const relative = state.relative;
-  const cols = [...Object.keys(routes),'final'];
-  const times = Object.values(targets).map(t => {
-    const run = data.runs[state.mode][t.id][state.input];
-    const best = Math.min(...cols.map(r=>run[r] || Infinity));
-    const cells = cols.map(r=>{
-      if (!run[r]) return '<td>—</td>';
-      const content = relative ? fmt(run[r]/best)+'×' : fmt(run[r]);
-      const value = r === 'final' ? content : `<a href="${href({page:'explorer',target:t.id,route:r,choice:findChoice('L',r,t),probe:'',step:'',layout:''})}">${content}</a>`;
-      return `<td class="${run[r] === best?'winner':''}">${value}</td>`;
-    }).join('');
-    return `<tr><th scope="row">${t.label}</th><td>${t.count || 'CUDA'}</td>${cells}</tr>`;
-  }).join('');
-  return `<div class="heading"><div><h1>Benchmarks<span>.</span></h1>
-    <p>One call, all 2,556 pairs. Select a route time to open it in the explorer.</p></div>
-    <div class="filters"><label class="picker">Display<select id="unit">${options({'':'Time (µs)','1':'Time / best'},relative)}</select></label>${inputs()}</div></div>
-    ${warmup()}<div class="table-wrap"><table><thead><tr><th>Hardware</th><th>Workers</th>${cols.map(r=>'<th>'+(routes[r]?tag(r):'final')+'</th>').join('')}</tr></thead>
-    <tbody>${times}</tbody></table></div>
-    <div class="under">Highlighted: lowest median in the row, including the standalone program (final). Dashes mean no GPU implementation.
-      <a href="${source(data.sources[state.mode])}">Matched TSV</a></div>
-    <div class="prose"><h2>What did the warm-up change?</h2>
-      <p>Switch between the two warm-ups. The timed input is identical. The changed-list warm-up invalidates MyersPacked’s plan. Same-list results include reuse of GPU shortcut answers and are not GPU race entries.</p>
-      <h2>How much code is shared?</h2>
-      <p>The original four routes have no separate single-thread solvers. These are nonblank, noncomment lines, not minimum costs. MP uses the runtime dispatcher and has not been partitioned on the same basis.</p>
-      <div class="table-wrap"><table><thead><tr><th>Route</th><th>Shared</th><th>CPU</th><th>OpenMP only</th><th>GPU</th><th>Total</th></tr></thead>
-      <tbody>${[['A1','—',617,0,'—',617],['B','—',546,0,'—',546],['A2',247,159,3,57,466],['C',115,120,0,120,355],['final',94,370,0,156,620]].map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')}</tbody></table></div>
-      <p>A2 shares 53% of its code, up from 15% for <code>final</code>. Its three OpenMP-only lines set a scheduling policy, even for one worker. <a href="${source('docs/algorithm-map.md#how-much-code-is-shared')}">Counting rules</a></p></div>`;
-}
-
-function render() {
-  stop();
-  if ($('#components').open) $('#components').close();
-  state = readState();
-  const t = targets[state.target];
-  document.title = titles[nav.indexOf(state.page)] + ' · Bouncy Balls';
-  document.querySelectorAll('nav a').forEach((a,i)=>{
-    const page = nav[i];
-    a.href = href({page});
-    if (page === state.page) a.setAttribute('aria-current','page');
+function sync() {
+  if(location.hash!==href()) history.replaceState(null,'',href());
+  for(const a of document.querySelectorAll('[data-view]')) {
+    a.href=href(a.dataset.view);
+    if(a.dataset.view===state.view) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
-  });
-  document.body.classList.toggle('flying', state.page === 'flight');
-  if (state.page === 'flight') {
-    flight ??= createFlight(main, {data, targets, routes, stages, applicable, forRoute, findChoice,
-      source, href, icon, navigate(change, replace) {
-        history[replace ? 'replaceState' : 'pushState'](null, '', href({probe:'',step:'',layout:'',trial:'',...change}));
-        render();
-      }});
-    flight.update(state);
+  }
+}
+function go(view) {
+  if(view===state.view) return;
+  playing=false;state.section=view==='source'&&readingMask()?1:0;
+  history.pushState(null,'',href(view));state.view=view;
+  render();window.scrollTo(0,0);
+}
+function clearFocus() {
+  state.level=state.part=state.flow=null;
+  state.pin=false;
+}
+function change(p,jump=null) {
+  if(!p) return;
+  const before=path, old=state.id;
+  if(p!==path) previous={path,id:state.id};
+  clearFocus();state.frame=null;
+  setPath(p);
+  state.id=stepById(jump)?jump:stepById(old)?old:'L1';
+  state.pin=playing&&Boolean(jump);
+  const altered=p.steps.filter(s=>before.steps.find(b=>b.id===s.id)?.value!==s.value).map(s=>s.id);
+  if(flying()) {
+    $('.pickers').outerHTML=pickers();
+    refresh(new Set(altered));schedule();
+  } else render();
+  if(p!==before) notify(shapes[p.kind]+' · '+p.target.name+' · '+examples[p.key][0]);
+}
+function choose(id) {
+  if(!stepById(id)) {
+    change(findPath(path,q=>q.steps.some(s=>s.id===id)),id);
     return;
   }
-  flight?.destroy();
-  flight = null;
-  const pages = {explorer:()=>explorer(t), decisions, benchmarks,
-    related:()=>related(id=>choiceLink(choiceById[id],'mp')), method:()=>method(source)};
-  main.innerHTML = pages[state.page]();
-  if (state.page === 'explorer') draw();
-  if (state.page === 'decisions') filter();
+  clearFocus();state.id=id;state.section=0;
+  if(playing) state.pin=true;else state.frame=null;
+  if(state.view==='source') showSource();
+  else refresh();
+}
+function inspect(part) {
+  if(!Object.hasOwn(parts,part)||(!path.target.gpu&&part==='host')) return;
+  clearFocus();state.part=part;state.pin=true;
+  refresh();
+}
+function flow(key) {
+  if(!links.index[key]) return;
+  clearFocus();state.flow=key;state.pin=true;state.id=links.index[key].id;refresh();
+}
+function seek(n) {
+  state.frame=bound(n,trace.frames.length-1);
+  if(!state.pin) {clearFocus();state.id=frame().id}
+  refresh();
+  if(sky&&following) sky.follow(frame().id);
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if(playing) timer=setTimeout(()=>seek(((state.frame??-1)+1)%trace.frames.length),frame()?.duration||1000);
+}
+function step(n) {
+  if(state.frame===null || state.pin) clearFocus();
+  seek(state.frame===null?0:state.frame+n);
+}
+function toggle() {
+  playing=!playing;
+  if(playing && state.frame===null) {clearFocus();seek(0)}
+  else {refresh();schedule()}
+}
+function pickers() {
+  const t=path.target, m=machines[t.host];
+  const narrow=matchMedia('(max-width: 520px)').matches;
+  return '<div class="pickers">'+
+    '<label class="picker">'+icon('chip')+'<select aria-label="Machine" id="machine">'+machines.map((a,i)=>
+      opt(i,narrow?(t.gpu?['Ada','TITAN RTX','Blackwell']:['Ryzen 9','Core i9','GB10'])[i]:t.gpu?a.gpu:a.name,t.host)).join('')+'</select>'+icon('down')+'</label>'+
+    '<div class="switch" role="group" aria-label="Execution mode">'+modes.map((name,i)=>
+      '<button data-mode="'+i+'" aria-pressed="'+(i===t.mode)+'">'+icon(['chip','team','gpu'][i])+'<span>'+name+(i===1?' · '+m.cores:'')+'</span></button>').join('')+'</div>'+
+    '<label class="picker">'+icon('words')+'<select id="example" aria-label="Example input">'+Object.entries(examples).map(([k,[name,words]])=>
+      opt(k,narrow?name:name+' · '+words,path.key)).join('')+'</select>'+icon('down')+'</label>'+
+    '<button class="undo" data-command="undo" aria-label="Undo path change" title="Undo path change" '+(!previous?'disabled':'')+'>'+icon('undo')+'</button></div>';
+}
+function player() {
+  return '<div class="player">'+cmd('play','Play trace','play')+cmd('back','Previous substep (←)','prev')+
+    '<span class="counter"></span><input type="range" min="0" step="1" id="progress" aria-label="Trace substep">'+
+    cmd('forward','Next substep (→)','next')+cmd('restart','Return to path overview','reset')+'</div>';
+}
+function chamber() {
+  const camera=[['plus','Zoom in'],['minus','Zoom out'],['pan','Pan instead of orbit'],['reset','Reset view']];
+  return '<div class="flight-view"><div class="tools">'+
+    '<div class="camera">'+camera.map(([id,text])=>cmd(id,text,id)).join('')+'</div>'+
+    '<div class="switch">'+cmd('planes','Stacked planes','layers','Planes')+cmd('tangle','Organic tangle','branch','Tangle')+'</div>'+
+    '<div class="switch">'+cmd('follow','Follow playback with the camera',null,'Follow')+cmd('motion','Animate signals',null,'Motion')+'</div></div>'+
+    '<div class="sky" tabindex="0" aria-label="Algorithm and chip. Drag to orbit, Shift-drag or Shift-arrows to pan, scroll to zoom.">'+
+    '<canvas aria-hidden="true"></canvas><button class="problem" data-command="letters" aria-label="Inspect the example words"></button>'+
+    Object.entries(levels).map(([id,name],i)=>'<button class="plane-label" data-level="'+id+'" style="--tone:'+colors[id]+'"><span>0'+(i+1)+'</span>'+name+'</button>').join('')+
+    '</div><div class="cue"></div>'+player()+'</div>';
+}
+function explorer() {
+  return '<div class="map-area"><div class="map-head"><b>'+icon('explorer')+' Execution map</b>'+
+    '<div class="legend"><span>Shared</span><span>CPU</span><span>GPU</span><span>Other path</span></div></div>'+
+    '<div class="graph">'+diagram(path)+'</div><div class="cue"></div>'+player()+binding(path)+'</div>';
+}
+function render() {
+  clearTimeout(timer);sky?.destroy();sky=null;disconnect?.();disconnect=null;
+  const dark=flying();
+  document.body.classList.toggle('flying',dark);
+  document.title=views[state.view]+' · Levenshtein · Bouncy Balls';
+  if(state.view==='times') {main.innerHTML=times(data,path,state.list,state.input);sync();return}
+  if(state.view==='source') {showSource();return}
+  main.innerHTML='<div class="'+(dark?'flight':'explore')+'">'+
+    (dark?'':'<div class="intro"><div><h1>One source, many paths</h1><p>Follow a word pair through <a data-view="source">levenshtein.cpp</a> on different processors.</p></div>'+
+    '<a class="primary" data-view="flight">'+icon('flight')+' Fly this path</a></div>')+
+    pickers()+'<div class="workspace">'+(dark?chamber():explorer())+
+    '<aside aria-label="Path inspector"><div id="inspector"></div></aside></div>'+(dark?'':comparison(path))+'</div>';
+  if(dark) {
+    sky=createSky($('.sky'),{manual:()=>{following=false;cameraButtons()},describe:cue,inspect,inspectFlow:flow});
+    sky.arrange(state.layout==='planes');
+    sky.motion(motion);
+    cameraButtons();
+  }
+  refresh();schedule();
 }
 
-function onChange(e) {
-  const {id,value} = e.target, t = targets[state.target];
-  if (id === 'device') {
-    const counts = devices[value].slice(1);
-    const count = counts.includes(t.count) ? t.count : counts.at(-1);
-    const target = count ? value+'-'+count : value;
-    go({target});
+function codeLink(s) {
+  if(readingMask()) s=s.lookup;
+  return '<a data-view="source" class="code-link" title="Read the highlighted lines in the local source">'+icon('source')+
+    '<code>'+s.fn+'</code><span>L'+s.lines.join('–')+' ↗</span></a>';
+}
+function pickStep() {
+  return '<label class="inspect-select"><select id="decision" aria-label="Decision on this path">'+path.steps.map(s=>opt(s.id,s.id+' · '+s.title,state.id)).join('')+'</select>'+icon('down')+'</label>';
+}
+function inspector() {
+  const t=path.target,s=current();
+  const board=flying()?'':'<div class="cut-view"><div><span>'+t.name+'</span><small>'+chipSummary(t)+'</small></div><canvas aria-hidden="true"></canvas></div>';
+  if(state.part) {
+    const uses=path.steps.flatMap(step=>links.hardware[step.id].filter(e=>e.part===state.part).map(flow=>({...step,flow})));
+    return '<div class="return">'+cmd('decision','Return to decision','prev','Decision')+'</div>'+board+chipPanel(t,state.part,uses);
   }
-  if (id === 'workers') go({target:t.device+'-'+value});
-  if (id === 'input') go({input:value, probe:state.probe, layout:state.layout, step:state.page==='explorer'?String(tick):''});
-  if (id === 'layout') go({layout:value, step:String(tick),probe:state.probe});
-  if (id === 'unit') go({relative:value});
-  if (id === 'choice') {
-    go({choice:value});
-    // Keep the new diagram in view when the selector was below the fold.
-    if ($('.workspace').getBoundingClientRect().top < 0) $('.workspace').scrollIntoView();
+  if(state.level) {
+    const ids=Object.keys(labels).filter(id=>id[0]===state.level);
+    return '<div class="return">'+cmd('decision','Return to decision','prev','Decision')+'</div><section><h2>'+levels[state.level]+'</h2>'+
+      '<p>Choose a decision on this plane. A dashed switch changes the example or processor to reach that branch.</p><div class="levels">'+
+      ids.map(id=>'<button data-jump="'+id+'" class="'+(stepById(id)?'':'off')+'">'+id+' · '+labels[id]+'<small>'+
+      (stepById(id)?.value||'Show another path ↗')+'</small></button>').join('')+'</div></section>';
   }
-  if (id === 'probe') {
-    state.probe = value;
-    history.replaceState(null,'',href({}));
-    $('#evidence').innerHTML = evidence(choiceById[state.choice],t);
-    $('#probe').focus({preventScroll:true});
+  if(state.flow) {
+    const e=links.index[state.flow];
+    return '<div class="return">'+cmd('decision','Return to decision','prev','Decision')+'</div><section><div class="eyebrow">'+ends(e)+'</div><h2>'+e.label+'</h2><p>'+e.detail+'</p>'+
+      '<div class="levels">'+[e.from,e.to].map(id=>stepById(id)?'<button data-jump="'+id+'">'+id+' · '+labels[id]+' ↗</button>':'').join('')+
+      (e.part?'<button data-resource="'+e.part+'">'+partName(e.part,t.gpu)+' ↗</button>':'')+'</div></section>';
+  }
+  const tracing=frame()&&!state.pin;
+  const tabs='<div class="ins-tabs">'+cmd('decision','Inspect the selected decision','branch','Decision')+
+    cmd('letters','Step through the word pair','words','Letters')+
+    cmd('chip','Inspect hardware','chip','Hardware')+'</div>';
+  const content=tracing?framePanel(trace,state.frame):
+    '<section class="summary"><div class="eyebrow"><span>'+s.id+' · '+levels[s.id[0]]+'</span><span class="scope '+s.scope.toLowerCase()+'">'+s.scope+'</span></div>'+
+    '<h2>'+s.title+'</h2><strong>'+s.value+'</strong><p>'+s.detail+'</p>'+alternatives(path,s)+'</section>';
+  const f=signals(s);
+  return tabs+content+codeLink(s)+board+(flying()&&!tracing&&['L1','L3','U2'].includes(s.id)?binding(path):'')+
+    '<section class="signals"><h3>Hardware connections</h3>'+f.map(e=>'<button data-resource="'+e.part+'">'+
+    '<span>'+partName(e.part,t.gpu)+'</span><b>'+(e.kind==='in'?'↑ ':e.kind==='out'?'↓ ':'◇ ')+e.label+'</b></button>').join('')+'</section>'+
+    (flying()?'<section class="signals"><h3>Connected decisions</h3>'+links.edges.filter(e=>e.from===s.id||e.to===s.id).map(flowChip).join('')+'</section>':'');
+}
+function cue(e=null) {
+  const el=$('.cue');
+  if(!el)return;
+  if(e) el.textContent=ends(e)+' · '+e.label+' — '+e.detail;
+  else if(frame()) el.innerHTML='<b>'+frame().id+'</b> '+esc(frame().title)+' <span>'+esc(frame().detail)+'</span>';
+  else el.innerHTML=icon('info')+(flying()?'Drag to orbit · Shift-drag to pan · Scroll to zoom · ← → to step':'Select a node to inspect it. Dimmed nodes switch paths. Use ← → to step.');
+}
+function cameraButtons() {
+  for(const [id,on] of Object.entries({pan,follow:following,motion,planes:state.layout==='planes',tangle:state.layout==='tangle'}))
+    $('[data-command="'+id+'"]').setAttribute('aria-pressed',String(on));
+  $('.sky').classList.toggle('panning',pan);
+}
+function refresh(changed=new Set()) {
+  const t=path.target,s=current(),f=frame();
+  const active=new Set(path.steps.map(s=>s.id)), clients=path.steps.filter(s=>links.hardware[s.id].some(e=>e.part===state.part)).map(s=>s.id);
+  const flows=state.part?clients.flatMap(id=>links.hardware[id].filter(e=>e.part===state.part)):
+    state.level?[]:signals(s);
+  const hot=state.part?[state.part]:flows.map(e=>e.part);
+  if(sky) {
+    $('.problem').innerHTML=strip(trace,state.frame??0);
+    sky.update({target:t,active,edges:links.edges,flows,beat:f,playing,preview:s.id,selected:s.id,
+      selectedLink:state.flow,parts:new Set(hot),hover:state.part,clients,group:Boolean(state.level),level:state.level,
+      pinned:!state.level&&!state.part,changed,total:trace.total,
+      names:Object.fromEntries(Object.entries(labels).map(([id,name])=>[id,id+' '+name+(active.has(id)?': '+stepById(id).value:' · Switch to a compatible path')]))});
+  } else {
+    const selected=graphFocus(path,s.id);
+    for(const b of main.querySelectorAll('[data-branch]')) b.setAttribute('aria-pressed',String(b.dataset.branch===selected));
+    for(const b of main.querySelectorAll('[data-compare]')) b.setAttribute('aria-pressed',String(b.dataset.compare===t.id && b.dataset.step===s.id));
+  }
+  refreshInspector(t,s,hot);
+  const play=$('[data-command="play"]');
+  play.setAttribute('aria-label',play.title=playing?'Pause trace':'Play trace');
+  play.innerHTML=icon(playing?'pause':'play');
+  $('.counter').textContent=(f?state.frame+1:0)+' / '+trace.frames.length;
+  const slider=$('#progress');
+  slider.max=trace.frames.length;slider.value=f?state.frame+1:0;
+  slider.setAttribute('aria-valuetext',f?f.title:'Overview');
+  cue();sync();
+}
+
+function refreshInspector(t,s,hot) {
+  const old=$('#inspector');
+  // Playback can continue behind a pinned inspector. Keep its scroller,
+  // focus and native drop-down intact while the scene moves.
+  const frameIndex=state.pin?null:state.frame;
+  const key=[t.id,path.key,s.id,state.level,state.part,state.flow,frameIndex].join('/');
+  if(old.dataset.key===key) return;
+  old.dataset.key=key;
+  const timing=data.targets[t.id].times.standard.words;
+  const focus=old.contains(document.activeElement)?document.activeElement.dataset.command:null;
+  disconnect?.();disconnect=null;
+  old.innerHTML='<div class="path-select"><span class="eyebrow">Current path <button data-command="map">↑ Back to map</button></span><label><select id="shape" aria-label="Switch to a compatible scan shape">'+pathOptions(path)+'</select>'+icon('down')+'</label>'+
+    '<small>'+examples[path.key][1]+' · Distance '+trace.total+'</small></div>'+pickStep()+inspector()+
+    '<a class="timing" data-view="times" title="Measured over 2,556 pairs, not this example"><span>Standard list · 72 words'+(t.gpu?' · E6 kernel':'')+'</span><b>'+timing.us.toFixed(2)+' µs ↗</b></a>';
+  const preview=$('.cut-view');
+  if(preview)disconnect=cutaway(preview,t,hot,state.part,inspect);
+  if(focus) old.querySelector('[data-command="'+focus+'"]')?.focus({preventScroll:true});
+  old.parentElement.scrollTop=0;
+  $('.ins-tabs [data-command="'+(frameIndex!==null?'letters':'decision')+'"]')?.setAttribute('aria-pressed','true');
+}
+
+function showSource() {
+  const sections=sourceSections(path,current()),s=sections[state.section], [first,last]=s.lines;
+  const code=source.trimEnd().split('\n').map((line,i)=>{
+    const n=i+1, j=line.indexOf('//');
+    const text=esc(j<0?line:line.slice(0,j)).replace(/\b(if|else|for|template|return|namespace|struct|using|const|auto|constexpr|static|void|bool|class|static_assert|typename|unsigned)\b/g,'<b>$1</b>');
+    return '<div id="L'+n+'" class="'+(n>=first&&n<=last?'selected':'')+'"><span>'+n+'</span>'+text+(j<0?'':'<i>'+esc(line.slice(j))+'</i>')+'</div>';
+  }).join('');
+  main.innerHTML='<div class="intro"><div><h1>levenshtein.cpp</h1><p>Exact solver snapshot · E7 · <code>'+data.revision+'</code> · '+path.target.name+' · '+shapes[path.kind]+'</p></div>'+
+    '<a class="primary" href="map/levenshtein.cpp" download>'+icon('save')+' Download source</a></div>'+
+    '<div class="reader"><div class="code-head">'+pickStep()+'<span>L'+first+'–'+last+'</span><a data-view="explorer">Explorer ↗</a><a data-view="flight">Flight ↗</a></div>'+
+    '<div class="sections">'+sections.map((entry,i)=>'<button data-section="'+i+'" aria-pressed="'+(i===state.section)+'">'+esc(entry.fn)+'</button>').join('')+'</div>'+
+    '<pre tabindex="0" aria-label="Levenshtein source">'+code+'</pre></div>';
+  const pre=$('.reader pre');
+  pre.scrollTop=$('#L'+first).offsetTop-75;
+  sync();
+}
+
+function command(id) {
+  switch(id) {
+    case 'map': $('.workspace').scrollIntoView();break;
+    case 'undo': if(previous)change(previous.path,previous.id);break;
+    case 'back': step(-1);break;
+    case 'forward': step(1);break;
+    case 'play': toggle();break;
+    case 'restart': playing=false;clearFocus();state.frame=null;state.id='P1';schedule();refresh();break;
+    case 'decision': clearFocus();if(playing)state.pin=true;else state.frame=null;refresh();break;
+    case 'letters': clearFocus();seek(state.frame??Math.max(0,trace.frames.findIndex(f=>f.id===state.id)));break;
+    case 'chip': inspect(signals(current())[0].part);break;
+    case 'focus': if(sky) {following=false;sky.focus(state.part||state.id);cameraButtons()} else go('flight');break;
+    case 'planes': case 'tangle': state.layout=id;sky.arrange(id==='planes');cameraButtons();sync();break;
+    case 'motion': motion=!motion;sky.motion(motion);cameraButtons();break;
+    case 'pan': pan=!pan;cameraButtons();break;
+    case 'reset': following=false;pan=false;sky.reset();cameraButtons();break;
+    case 'plus': case 'minus': sky.zoom(id==='plus'?1.22:1/1.22);break;
+    case 'follow': following=!following;if(following)sky.follow(frame()?.id||state.id);else sky.hold();cameraButtons();break;
   }
 }
-function onClick(e) {
-  const link = e.target.closest('a');
-  if (link) {
-    if (link.hash && link.hash===location.hash && link.origin===location.origin) window.scrollTo(0,0);
-    if (link.className==='skip') { e.preventDefault(); main.focus(); return; }
-    if (link.closest('dialog')) $('#components').close();
-    return;
-  }
-  const b = e.target.closest('button,[data-part]');
-  if (!b) return;
-  const {route,stage,part,mode} = b.dataset;
-  if (mode) go({mode,probe:state.probe,layout:state.layout,step:state.page==='explorer'?String(tick):''});
-  if (route) {
-    const t = targets[state.target];
-    const choice = state.choice[0] === 'L' ? findChoice('L',route,t) : findChoice(state.choice,route,t);
-    go({route,choice});
-  }
-  if (stage && state.choice[0] !== stage) go({choice:findChoice(stage,state.route,targets[state.target])});
-  if (part) component(part);
-  if (b.id === 'play') play();
-  if (b.id === 'next' || b.id === 'prev') { stop(); tick += b.id === 'next' ? 1 : -1; draw(b.id === 'next'); }
-}
-$('#copy').onclick = async () => {
-  const view = flight ? flight.snapshot() : state.page === 'explorer' ? {step:String(tick)} : {};
-  const url = new URL(href(view),location.href).href;
-  try {
-    await navigator.clipboard.writeText(url);
-    clearTimeout(feedback);
-    $('#toast').textContent = 'Link copied';
-    feedback = setTimeout(()=>$('#toast').textContent='',2100);
-  } catch { window.prompt('Copy this link',url); }
-};
-async function init() {
-  const response = await fetch(new URL('./data.json',import.meta.url));
-  if (!response.ok) throw new Error('Measurements unavailable: '+response.status);
-  data = await response.json();
-  render();
-  document.addEventListener('click',onClick);
-  phone.addEventListener('change',()=>{ if ($('#plot')) draw(); });
-  main.addEventListener('change',onChange);
+function initEvents() {
+  $('.skip').onclick=e=>{e.preventDefault();main.focus()};
+  $('nav').innerHTML=Object.entries(views).map(([v,name])=>'<a data-view="'+v+'">'+icon(v)+name+'</a>').join('');
+  $('#copy').innerHTML=icon('share')+'<span>Copy link</span>';
+  $('#copy').onclick=async()=>{
+    try {await navigator.clipboard.writeText(location.href);notify('Link copied · opens paused')}
+    catch {window.prompt('Copy this link',location.href)}
+  };
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('button,a');
+    if(!button || event.defaultPrevented) return;
+    const d=button.dataset;
+    if(d.view) {
+      if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey) return;
+      event.preventDefault();go(d.view);
+    } else if(d.section) {state.section=Number(d.section);showSource()}
+    else if(d.command) command(d.command);
+    else if(d.mode) change(getPath(targets[machines[path.target.host].ids[d.mode]],path.key));
+    else if(d.node||d.jump) choose(d.node||d.jump);
+    else if(d.chip||d.resource) inspect(d.chip||d.resource);
+    else if(d.level) {clearFocus();state.pin=true;state.level=d.level;refresh()}
+    else if(d.flow) flow(d.flow);
+    else if(d.branch) {
+      if(button.classList.contains('active')) choose(d.step);
+      else {
+        const p=branchPath(path,d.branch);
+        if(p) change(p,d.step);
+      }
+    } else if(d.compare) {
+      change(getPath(targets[d.compare],path.key),d.step);
+      $('.workspace').scrollIntoView();
+    } else if(d.target) {
+      previous={path,id:state.id};setPath(getPath(targets[d.target],path.key));
+      clearFocus();state.frame=null;state.id='L1';go('explorer');
+    } else if(d.list||d.input) {
+      if(d.list) state.list=d.list;
+      if(d.input) state.input=d.input;
+      render();
+      main.querySelector(d.list?'[data-list="'+state.list+'"]':'[data-input="'+state.input+'"]').focus({preventScroll:true});
+    }
+    if(!event.detail && !button.isConnected) {
+      const key=['section','mode','branch','command','resource'].find(k=>d[k]);
+      const replacement=key?main.querySelector('[data-'+key+'="'+d[key]+'"]'):null;
+      (replacement||$('#decision'))?.focus({preventScroll:true});
+    }
+    if((d.compare||d.branch||d.node||d.level||d.chip||d.flow||button.closest('.binding')||d.command==='letters') && matchMedia('(max-width: 985px)').matches)
+      $('.workspace aside')?.scrollIntoView();
+  });
+  main.addEventListener('change',e=>{
+    const {id,value}=e.target;
+    const focused=document.activeElement===e.target;
+    if(id==='machine')change(getPath(targets[machines[value].ids[path.target.mode]],path.key));
+    if(id==='example')change(getPath(path.target,value));
+    if(id==='shape')change(findPath(path,p=>p.kind===value),'L1');
+    if(id==='alternative') {
+      const [target,key]=value.split(':');
+      change(getPath(targets[target],key),state.id);
+    }
+    if(id==='decision')choose(value);
+    if(focused&&id&&!e.target.isConnected) (document.getElementById(id)||$('#decision'))?.focus({preventScroll:true});
+  });
   main.addEventListener('input',e=>{
-    if (e.target.id==='scrub') { stop(); tick=+e.target.value; draw(); }
-    else if (state.page==='decisions') filter();
+    if(e.target.id!=='progress')return;
+    clearFocus();
+    if(e.target.value==='0')command('restart');else seek(e.target.value-1);
   });
-  main.addEventListener('keydown',e=>{
-    if (e.target.dataset.part && ['Enter',' '].includes(e.key)) { e.preventDefault(); component(e.target.dataset.part); }
+  document.addEventListener('keydown',e=>{
+    if(!['explorer','flight'].includes(state.view)||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
+      e.target.matches('select,textarea,input:not([type=range]),[contenteditable]'))return;
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft') {
+      e.preventDefault();step(e.key==='ArrowRight'?1:-1);
+    } else if(e.code==='Space'&&!e.target.closest('a,button,input')) {
+      e.preventDefault();toggle();
+    }
   });
-  document.addEventListener('visibilitychange',()=>{ if (document.hidden) stop(); });
-  window.addEventListener('hashchange',()=>{ render(); window.scrollTo(0,0); });
+  window.addEventListener('hashchange',read);
 }
-init().catch(err=>{
-  main.innerHTML = '<p class="loading">The measurements could not be loaded. Reload the page or open the static map below.</p>';
-  console.error(err);
-});
+async function load(file) {
+  const r=await fetch(new URL(file,import.meta.url));
+  if(!r.ok)throw Error('Missing '+file);
+  return file.endsWith('.json')?r.json():r.text();
+}
+try {
+  [data,source]=await Promise.all([load('measurements.json'),load('levenshtein.cpp')]);
+  initEvents();read();
+} catch(error) {
+  main.innerHTML='<p class="loading">Could not load the solver. Serve the docs directory over HTTP and reload. <a href="classic/">Open Classic ↗</a></p>';
+  console.error(error);
+}

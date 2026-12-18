@@ -47,7 +47,7 @@ function role(id,t,p) {
     memory:'The input bytes, job descriptors and output distances reside in memory. Keeping partial scores in registers avoids writing every matrix cell here.'
   };
   const gpu={
-    host:'The host sets up the list and submits kernels. Some routes also resolve easy pairs here, so fewer pairs reach the GPU.',
+    host:'The host ranks words, packs and copies the input, then launches the grid. After synchronization it copies the mapped scores into the result array.',
     scheduler:'A grid sends blocks of threads to streaming multiprocessors. More independent blocks give the scheduler more work to choose from.',
     cores:'Each SM schedules groups of 32 threads called warps. The array represents SM capacity, not how many warps were active in this run.',
     lanes:'A warp has 32 lanes. Neighboring lanes can exchange a carry by shuffle. If only a few rows need work, assigning a whole warp to one pair can waste lanes.',
@@ -80,7 +80,7 @@ export function chipPanel(t,part,uses) {
       <h3>Decisions using this resource</h3>
       <div class="resource-uses">${uses.length?uses.map(c=>`<div>
         <button data-jump="${c.id}">${c.id} · ${c.title} ↗</button>${flowChip(c.flow)}</div>`).join('')
-        :'<p class="f-note">None mapped here on this route.</p>'}</div>
+        :'<p class="f-note">None on this path.</p>'}</div>
     </section>
     <section class="cutaway"><h3>Reading the cutaway</h3>
       <div class="specs">${p.facts.map(v=>`<span>${v}</span>`).join('')}</div>

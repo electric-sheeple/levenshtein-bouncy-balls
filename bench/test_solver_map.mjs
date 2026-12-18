@@ -1,0 +1,94 @@
+// Run with Node 22.7+ from the repository root: node bench/test_solver_map.mjs
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {examples, getPath, labels, rankedPaths, shapes, sourceSections, targets} from '../docs/map/model.js';
+import {traffic} from '../docs/map/traffic.js';
+import {parts} from '../docs/map/diagram.js';
+import {framePanel, lesson, strip} from '../docs/map/trace.js';
+
+// Scalar Wagner–Fischer, including every prefix. No bit masks or clipping.
+function reference(pattern, text) {
+  const d = Array.from({length: text.length + 1}, () => new Uint32Array(pattern.length + 1));
+  for (let i = 0; i <= pattern.length; ++i) d[0][i] = i;
+  for (let j = 1; j <= text.length; ++j) {
+    d[j][0] = j;
+    for (let i = 1; i <= pattern.length; ++i)
+      d[j][i] = Math.min(d[j][i - 1] + 1, d[j - 1][i] + 1,
+                         d[j - 1][i - 1] + Number(pattern[i - 1] !== text[j - 1]));
+  }
+  return d;
+}
+
+let paths = 0, frames = 0;
+const kinds = new Set();
+const lines = readFileSync(new URL('../docs/map/levenshtein.cpp', import.meta.url), 'utf8').trimEnd().split('\n');
+const expected = new Map();
+// First pair in the circular group; its last four x86 pairs take another path.
+const shapesByExample = { // wide CPU, narrow CPU, warp
+  short: ['packed','packed','packed'], cross: ['packed','packed','wave'],
+  column: ['column','column','wave'], tall: ['staged','narrow','wave'],
+  group: ['paired','narrow','wave'], panel: ['dynamic','dynamic','panel'],
+  run: ['run','run','run'], range: ['column','disjoint','wave']
+};
+for (const target of Object.values(targets)) {
+  for (const key of Object.keys(examples)) {
+    const path = getPath(target, key), trace = lesson(path);
+    const name = target.id + '/' + key;
+    assert.equal(path.kind, shapesByExample[key][target.gpu ? 2 : target.device === 'gb10' ? 1 : 0], name);
+    const {pattern, text} = path.sample;
+    const d = reference(pattern, text), m = pattern.length;
+    const ids = new Set(path.steps.map(s => s.id));
+    assert.equal(ids.size, path.steps.length, name);
+    assert.equal(rankedPaths(path)[0], path, name);
+    assert.equal(Boolean(path.stripe), !path.skip, name);
+    for (const s of path.steps) for (const {lines:[a,b]} of sourceSections(path,s))
+      assert.ok(a > 0 && a <= b && b <= lines.length, name + ' ' + s.id);
+    const links = traffic(path);
+    for (const e of links.edges) {
+      assert.ok((ids.has(e.from) || e.from === 'Words') && ids.has(e.to), name);
+      assert.equal(links.index[e.key],e);
+    }
+    for (const signals of Object.values(links.hardware)) for (const e of signals)
+      assert.ok(Object.hasOwn(parts,e.part) && (target.gpu || e.part !== 'host'), name);
+    if (!expected.has(key)) expected.set(key,trace.total);
+    assert.equal(trace.total, expected.get(key), name);
+    assert.deepEqual(new Set(trace.frames.map(f => f.id)), ids, name);
+    assert.equal(ids.has('U2'), !path.skip, name);
+    assert.equal(ids.has('U4'), path.clip, name);
+    assert.equal(trace.frames.at(-1).id, 'R2', name);
+    assert.equal(trace.total, d[text.length][m], name);
+    if (trace.aligned) assert.equal(trace.aligned.filter(p => p.a !== p.b).length, trace.total, name);
+
+    let last = 0;
+    for (const [index, f] of trace.frames.entries()) {
+      const where = name + ' frame ' + index;
+      assert.ok(Object.hasOwn(labels, f.id) && f.duration > 0, where);
+      assert.doesNotMatch(framePanel(trace, index) + strip(trace, index), /undefined|NaN|null/, where);
+      if (f.compare) {
+        assert.match(strip(trace, index), /class="reading"/, where);
+        assert.ok(links.hardware[f.id].some(e => e.lookup && e.kind === 'in'), where);
+      }
+      if (f.id !== 'U2') continue;
+      const {j, start, hits} = f;
+      assert.equal(j, last + f.skipped + 1, where);
+      last = j;
+      assert.equal(f.byte, text[j - 1], where);
+      assert.equal(f.before, d[j - 1][m], where);
+      assert.equal(f.score, d[j][m], where);
+      assert.equal(j + f.rises - f.falls, f.score, where);
+      assert.deepEqual(trace.frames[index - 1].hits, hits, where);
+      assert.deepEqual(hits, [...pattern.slice(start, start + 8)].map(c => c === f.byte), where);
+      assert.deepEqual(f.changes, hits.map((_, i) => d[j][start + i + 1] - d[j][start + i]), where);
+      const block = target.gpu && path.kind !== 'packed' ? 32 : 64;
+      if (m >= block) assert.equal(f.carry, [3, 1, 0][1 + d[j][block] - d[j - 1][block]], where);
+      if (path.kind === 'panel') assert.equal(f.seam, d[j][1024], where);
+    }
+    assert.equal(last, path.skip ? 0 : text.length, name);
+    kinds.add(path.kind);
+    frames += trace.frames.length;
+    ++paths;
+  }
+}
+assert.equal(paths, 72);
+assert.deepEqual(kinds, new Set(Object.keys(shapes)));
+console.log(`Verified ${paths} paths and ${frames} trace frames across ${kinds.size} scan shapes.`);

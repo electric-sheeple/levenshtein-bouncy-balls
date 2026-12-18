@@ -1,87 +1,60 @@
-import {hardwareFlows} from './flows.js';
-import {linksFor} from './switches.js';
 import {partName} from './diagram.js';
-import {packedSource} from './notes.js';
 
-// The three consumers (scene, live caption, inspector) share endpoints and
-// direction. "Use" and "choice" do not carry a traveling token.
 export const ink={in:'#62eaff',out:'#ffbf72',use:'#c4a4ff',choice:'#a6bad7',skip:'#46f3cf'};
-const types={in:'Input',out:'Output',use:'Resource',choice:'Constraint',data:'Data',skip:'Shortcut'};
+export const ends=e=>e.from+(e.kind==='use'?' uses ':e.kind==='choice'?' constrains ':' → ')+e.to;
+export const flowChip=e=>'<button class="flow-item '+e.kind+'" data-flow="'+e.key+'"><span>'+ends(e)+'</span><b>'+e.label+'</b></button>';
 
-export function traffic(path,mode) {
-  const {route,target:t,values}=path;
-  const edges=linksFor(route,t.gpu).map(e=>({...e,key:e.from+'-'+e.to}));
-  const first=route==='a2'?'P3':'P1';
-  edges.push({from:'Words',to:first,id:first,key:'Words-'+first,kind:'data',label:'Input words',
-    detail:first==='P3'?'The job reads the lengths of its two words to choose the pattern and the text.':
-      route==='mp' && mode==='repeat'?'Identical input lets the planner reuse its recorded shortcut decisions.':
-      'Check whether either word consists entirely of one repeated byte before doing a full scan.'});
-  const hardware={};
-  for(const id of Object.keys(values)) {
-    hardware[id]=hardwareFlows(id,route,t,mode).map(f=>{
-      const name=partName(f.part,t.gpu);
-      return {...f,id,key:id+'-'+f.part,kind:f.direction,
-        from:f.direction==='in'?name:id,to:f.direction==='in'?id:name};
+// The map traces decisions. In the chamber the links instead name actual
+// dependencies; not every neighboring pair of decisions exchanges data.
+export function traffic(path) {
+  const edges=[],hardware={},index={};
+  const link=(from,to,label,detail,kind='data')=>{
+    const e={from,to,id:to,key:from+'-'+to,kind,label,detail};
+    index[e.key]=e;edges.push(e);
+  };
+  for(const s of path.steps) {
+    hardware[s.id]=s.signals.concat(s.lookup?.signals||[]).map(([part,kind,label,detail],i)=>{
+      const name=partName(part,path.target.gpu);
+      const e={id:s.id,part,kind,label,detail,key:s.id+'-'+part+i,lookup:i>=s.signals.length,
+        from:kind==='in'?name:s.id,to:kind==='in'?s.id:name};
+      index[e.key]=e;
+      return e;
     });
   }
-  const lines=[...Object.values(hardware).flat(),...edges];
-  return {edges,hardware,byKey:Object.fromEntries(lines.map(e=>[e.key,e]))};
-}
-
-// The lesson is one small, unresolved pair. Don't demonstrate a shortcut,
-// multi-block carry or panel transfer that this pair never needs.
-export function exampleLinks(links,path,id,mode) {
-  const mp=path.route==='mp', gpu=path.target.gpu;
-  const list=links.hardware[id];
-  if(id==='P1') {
-    const host=gpu && path.route!=='a2';
-    const saved=mp && mode==='repeat';
-    const base=list.find(e=>e.part===(host?'host':'memory'));
-    return [{...base,kind:host?'use':'in',
-      from:host?'P1':partName('memory',gpu),to:host?'Host planner':'P1',label:saved?'Plan check':host?'Run test':'Run flags',
-      detail:saved?'The plan marks this pair for a scan. There is no saved answer for it.':
-        'Neither word consists of one repeated byte, so this test does not return a distance.'}];
+  link('Words','P1','Input list','The caller supplies NUL-terminated byte strings.');
+  link('P1','P2','Ranked records','Lengths and uniform flags determine the domains.');
+  link('P2','J2','Band limits','Each scheduler receives the same pair-domain description.');
+  if(path.target.gpu) {
+    link('J2','J3','Grid shape','One block is one warp.');
+    link('J3','J1','Block rank','The warp decodes a block rank into a pair or strip.');
+    link('J1','L1','Pair or strip','A rank in the short triangle selects a strip. Other ranks select cooperative pairs.');
+  } else {
+    link('P2','J1','Ranked bands','The scheduler groups long patterns, short strips and runs.');
+    link('J1','J2','Pattern window','A group and a range of partner texts describe a tile.');
+    link('J2','J3','Tile queue','Workers take queued tiles rather than a precomputed list of distances.');
+    link('J3','L1','Tile','The worker decodes the tile height, slots and text count.');
   }
-  if(id==='L4') return [{...list.find(e=>e.part==='registers'),
-    detail:'One block holds the entire pattern. The lane keeps the column differences locally, with no carry to another lane.'}];
-  if(id==='L7' && path.route==='c') return list.filter(e=>e.part!=='cache');
-  if(id==='R1' && mp && gpu) return list.filter(e=>e.part!=='lanes');
-  return list;
-}
-
-export function ends(e) {
-  const connector=e.kind==='use'?' uses ':e.kind==='choice'?' constrains ':' → ';
-  return e.from+connector+e.to;
-}
-
-export function flowChip(e) {
-  return `<button data-flow="${e.key}" class="flow-item ${e.kind}" title="${e.detail}">
-    <span>${ends(e)}</span><b>${e.label}</b></button>`;
-}
-
-export function linkTip(e) {
-  return `<strong>${ends(e)} · ${e.label}</strong><span>${e.detail}</span>`;
-}
-
-export function flowPanel(id,selected,links,path,c,hardware) {
-  const mp=path.route==='mp' && path.target.gpu && id==='J7';
-  const lines=links.edges.filter(e=>e.from===id || e.to===id);
-  const item=e=>`<button class="flow-detail ${e.kind}" data-flow="${e.key}" aria-pressed="${selected===e.key}">
-    <span><b>${e.label}</b><small>${types[e.kind]}</small></span><strong>${ends(e)}</strong>${e.detail}</button>`;
-  const picked=[...hardware,...lines].find(e=>e.key===selected);
-  const section=(title,rows)=>{
-    const rest=rows.filter(e=>e!==picked);
-    return rest.length?`<h3>${title}</h3>${rest.map(item).join('')}`:'';
-  };
-  return `<section class="flow-panel"><div class="f-line"><button data-jump="${id}">${id} · ${c.title} ↗</button>
-    <button data-panel="flow">All links</button></div>
-    ${picked?item(picked):'<p class="f-note">Arrows show which way a value moves. Dashes show resource use or a constraint, not a transfer.</p>'}
-    ${mp?`<p>First the host builds or reuses the plan. Inside the kernel, the grid supplies a coordinate, not a pair. For a packed wave:</p>
-      <code>wave = waves[warp index]<br>group = floor(lane ID / group width)<br>pair = table[wave.base + group]</code>
-      <p class="f-note">A tall task instead takes one whole warp.
-        <a href="${packedSource}#L919-L949">Wave kernel ↗</a></p>`:''}
-    ${section('Hardware',hardware)}
-    ${section('Between decisions',lines)}
-    <p class="f-note">These are logical dependencies, not measured bus traffic.</p>
-    </section>`;
+  if(path.kind==='run') link('L1','R1','Run shortcut','A repeated byte and both lengths suffice to count usable matches.','skip');
+  else {
+    link('L1','L2','Shape','The execution branch constrains how the two words can be oriented.','choice');
+    link('L2','U1','Pattern bytes','Build a match table from the pattern.');
+    if(path.kind==='disjoint') {
+      link('L2','L4','Text bytes','Test all the text bytes against this pattern group’s range.');
+      link('L4','R1','Disjoint ranges','No match is possible, so the distance is the longer length.','skip');
+    } else {
+      link('L1','L3','Placement','The selected shape binds streams, owners and stages.','choice');
+      link('L3','U2','Coordinates','Logical positions select the mask block and owner.');
+      link('L2','U2','Text stream','Successive text bytes drive the column cursor.');
+      link('U1','U2','Match bits','The selected mask marks pattern positions matching this byte.');
+      if(hardware.U3) link('U2','U3','Horizontal edge','The last two difference bits feed the next block or stage.');
+      if(path.clip) link('U4','U2','Live interval','A bounded rectangle constrains the following sweep.','choice');
+      if(hardware.U5) {
+        link('U3','U5','Boundary bits','The last stage wraps its horizontal difference back to lane zero.');
+        link('U5','U4','Suffix gain','Counting the set bits after the probe reconstructs the diagonal bound.');
+      } else if(path.clip) link('U2','U4','Vertical differences','Measure gain at complete block boundaries before starting the next section.');
+      link('U2','R1','Final column','The score uses the signed sum of differences on real pattern rows.');
+    }
+  }
+  link('R1','R2','Distance','Write one exact result at the pair’s original triangular index.');
+  return {edges,hardware,index};
 }

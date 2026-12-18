@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Levenshtein, lane by lane · Bouncy Balls</title>
+  <meta name="description" content="Step through five Levenshtein implementations, explore their hardware choices, and compare measured CPU and GPU timings.">
+  <link rel="icon" href="map/logo.svg">
+  <link rel="preload" href="map/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="map/style.css">
+  <link rel="stylesheet" href="map/flight.css">
+  <script type="module" src="map/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="wrap head">
+      <a class="brand" href="#explorer"><img src="map/logo.svg" width="38" height="34" alt=""> Bouncy Balls</a>
+      <nav aria-label="Sections">
+        <a href="#explorer">Explorer</a>
+        <a href="#flight">Flight</a>
+        <a href="#decisions">Decisions</a>
+        <a href="#benchmarks"><span class="long">Benchmarks</span><span class="short">Times</span></a>
+        <a href="#related" title="MyersPacked"><span class="long">MyersPacked</span><span class="short">PR #9</span></a>
+        <a href="#method">Method</a>
+      </nav>
+      <div class="actions">
+        <button id="copy" aria-label="Copy link to this view" title="Copy link to this view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m10 14 4-4M7.5 11l-2 2a4 4 0 1 0 5.5 5.5l2-2M16.5 13l2-2A4 4 0 1 0 13 5.5l-2 2"/></svg><span>Copy link</span>
+        </button>
+        <a href="https://github.com/electric-sheeple/levenshtein-bouncy-balls" aria-label="GitHub repository" title="GitHub repository">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.5 11.5 0 0 0-3.63 22.41c.58.1.79-.25.79-.56v-2.14c-3.21.7-3.89-1.36-3.89-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.03 1.76 2.7 1.25 3.36.96.11-.74.41-1.25.74-1.54-2.56-.29-5.26-1.28-5.26-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.24 2.77.12 3.06a4.49 4.49 0 0 1 1.19 3.1c0 4.42-2.7 5.39-5.27 5.68.42.36.78 1.06.78 2.14v3.15c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <p class="loading">Loading the recorded measurements…</p>
+    <noscript>JavaScript is required for the explorer. <a href="https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/eb39f00bd5ee50e8f0efc6625e5bc17d4e33af9e/docs/algorithm-map.md">Read the static algorithm map</a>.</noscript>
+  </main>
+  <footer class="wrap"><span>Levenshtein Bouncy Balls</span><a href="https://github.com/electric-sheeple/levenshtein-bouncy-balls/blob/eb39f00bd5ee50e8f0efc6625e5bc17d4e33af9e/docs/algorithm-map.md">Static map</a><a href="map/data.json" download>Download data</a></footer>
+  <dialog id="components" aria-labelledby="component-title"></dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>

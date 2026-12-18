@@ -1,0 +1,34 @@
+/* One pair, not one timing sample. Shared by the map and the flight deck. */
+.tr-frame { color:var(--ink); text-align:left; min-width:0 }
+.tr-frame h3 { margin:0; font-size:1rem; line-height:1.3; letter-spacing:-.02em; color:inherit }
+.tr-frame p { margin:.4rem 0 .65rem; font-size:.84rem; line-height:1.48; color:inherit }
+.tr-frame small { display:block; font-size:.75rem; line-height:1.42; margin-top:.5rem; color:var(--muted) }
+.tr-sample { padding:.64rem; background:var(--soft); border-radius:10px; text-align:center; container-type:inline-size }
+.tr-sample strong { display:block; margin-top:.6rem; color:var(--accent); font:650 .96rem var(--mono,monospace) }
+.tr-pair, .tr-align, .tr-bits, .tr-word {
+  --side:1.36em; font:600 .91rem/1.26 var(--mono,monospace); color:inherit;
+  font-variant-numeric:tabular-nums; letter-spacing:0
+}
+.tr-pair { display:grid; gap:3px }
+.tr-pair>span, .tr-word { display:flex; justify-content:center; align-items:center; gap:2px }
+.tr-pair b, .tr-align b, .tr-bits b, .tr-word b {
+  min-width:var(--side); font-weight:600; line-height:1.5; text-align:center; border-radius:4px;
+}
+.tr-sample :is(.tr-pair,.tr-align,.tr-bits,.tr-word) { font-size:clamp(.65rem,5.4cqw,.92rem) }
+.tr-sample .tr-pair b, .tr-sample .tr-word b, .tr-bits b { background:var(--surface) }
+.tr-bits { margin-top:.5rem; display:grid; grid-template-columns:3.75em repeat(var(--cells),minmax(0,1fr)); gap:3px }
+.tr-bits span,.tr-word span { align-self:center; font:500 .68rem/1.2 Inter,sans-serif; text-align:left; color:var(--muted) }
+.tr-word { justify-content:flex-start }
+.tr-word span {min-width:3.75em;margin-right:.65em}
+.tr-align { display:inline-flex; gap:1px; align-items:center; justify-content:center }
+.tr-align>span { display:grid; justify-items:center; gap:1px }
+.tr-align i { height:4px; border-left:1px solid currentColor; opacity:.5 }
+.tr-align .tr-edit i { border-style:dashed; border-width:0 0 0 1px }
+.tr-frame .tr-edit { color:var(--accent) }
+.tr-frame b.tr-hit, .tr-frame .tr-align .tr-hit { color:var(--accent); background:color-mix(in srgb,var(--accent) 15%,var(--surface)) }
+.tr-frame .reading, .problem .reading { color:#291805; background:#ffbe72; text-shadow:none }
+.problem .tr-hit { color:#74fbe0; background:#154b4c }
+.problem .tr-edit, .problem .tr-result b { color:#ffbf7e }
+.problem .tr-result { padding-left:.65rem; border-inline-start:1px solid #536a84; font-size:.8rem }
+.problem .tr-result b { font-size:1.05rem }
+.problem .tr-pair, .problem .tr-align { font-size:clamp(.68rem,1.8cqw,.92rem); --side:1.23em }

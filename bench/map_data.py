@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate docs/map/data.json from checked-in TSVs, or verify it with --check.
+"""Regenerate docs/classic/map/data.json from checked-in TSVs, or verify it with --check.
 
 Keep matched whole-program runs separate from probes of earlier implementations.
 Use the median of the three run medians in each round, then the median of rounds.
@@ -17,7 +17,7 @@ from typing import NamedTuple
 from entries import RACES, RUNS, medians, read_times
 
 ROOT = Path(__file__).resolve().parent.parent
-OUTPUT = ROOT / "docs/map/data.json"
+OUTPUT = ROOT / "docs/classic/map/data.json"
 MATCHED = {mode: f"results/myers-packed/{mode}.tsv" for mode in ("changed", "repeat")}
 VARIANTS = {"a1": "route-a1", "b": "multicore", "a2": "route-a2", "c": "route-c",
             "final": "final", "mp": "runtime-myers-packed", "control": "runtime-myers-packed-control"}

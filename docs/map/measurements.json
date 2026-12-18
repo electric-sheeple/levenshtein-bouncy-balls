@@ -1,0 +1,1269 @@
+{
+  "revision": "33b88ff",
+  "sha256": "8eb61173a8df9bbca4e5222e44b281539f4f6337bef158144ae1c5eb0a1e5292",
+  "results": "e378c0ed17bf054e290b4cbef87c0d9dd9aa3924",
+  "lists": {
+    "standard": {
+      "words": 72,
+      "pairs": 2556,
+      "min": 3,
+      "max": 750
+    },
+    "short": {
+      "words": 256,
+      "pairs": 32640,
+      "min": 3,
+      "max": 15
+    },
+    "mixed": {
+      "words": 96,
+      "pairs": 4560,
+      "min": 11,
+      "max": 160
+    }
+  },
+  "targets": {
+    "ryzen-1": {
+      "backend": "serial",
+      "workers": 1,
+      "width": 8,
+      "code": {
+        "bytes": 180409,
+        "sha256": "606e24e9013f7e6bb3c75737f66b0828507faa965bc4b49e5f8640a898bb748b",
+        "baselineSha256": "081eca0988cbc23b8ec50955ea80a9f4102ff367aba37d919b7f40f33e513aaa"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 73.3895,
+            "rounds": 4,
+            "samples": [
+              72.468,
+              73.47,
+              73.309,
+              73.85
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 84.456,
+            "rounds": 4,
+            "samples": [
+              83.419,
+              84.461,
+              84.451,
+              84.781
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "short": {
+          "words": {
+            "us": 67.704,
+            "rounds": 4,
+            "samples": [
+              67.338,
+              67.819,
+              67.589,
+              67.919
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 67.769,
+            "rounds": 4,
+            "samples": [
+              67.398,
+              67.859,
+              67.679,
+              67.94
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 114.658,
+            "rounds": 4,
+            "samples": [
+              114.097,
+              114.297,
+              115.049,
+              115.019
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 114.548,
+            "rounds": 4,
+            "samples": [
+              113.986,
+              114.268,
+              114.828,
+              114.958
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 80.153,
+            "fixed": 73.65,
+            "adaptive": 73.309,
+            "control": 73.67,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 91.223,
+            "fixed": 84.631,
+            "adaptive": 84.231,
+            "control": 84.651,
+            "rounds": 5
+          }
+        },
+        "short": {
+          "words": {
+            "none": 67.378,
+            "fixed": 67.408,
+            "adaptive": 67.428,
+            "control": 67.398,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 67.398,
+            "fixed": 67.379,
+            "adaptive": 67.398,
+            "control": 67.389,
+            "rounds": 3
+          }
+        },
+        "mixed": {
+          "words": {
+            "none": 113.936,
+            "fixed": 113.967,
+            "adaptive": 113.936,
+            "control": 114.006,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 113.826,
+            "fixed": 113.826,
+            "adaptive": 113.806,
+            "control": 113.787,
+            "rounds": 3
+          }
+        }
+      }
+    },
+    "ryzen-16": {
+      "backend": "omp",
+      "workers": 16,
+      "width": 8,
+      "code": {
+        "bytes": 181449,
+        "sha256": "8b2d63f63e45dea506926e4fe70ce85155eeef3d2bd360b18568637942300426",
+        "baselineSha256": "61c7e694108e12ca07a9dc3d7d73dd5e488e00603f93d110e348026798960ae1"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 11.617,
+            "rounds": 8,
+            "samples": [
+              12.494,
+              11.412,
+              11.722,
+              11.662,
+              11.572,
+              11.743,
+              11.381,
+              11.451
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds. The initial comparison changed sign on repeat; treat it as a tie."
+          },
+          "letters": {
+            "us": 14.277,
+            "rounds": 8,
+            "samples": [
+              14.588,
+              14.217,
+              14.227,
+              14.397,
+              14.327,
+              14.277,
+              14.277,
+              14.157
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 33.739,
+            "rounds": 4,
+            "samples": [
+              33.824,
+              33.654,
+              33.334,
+              34.055
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 33.6485,
+            "rounds": 4,
+            "samples": [
+              33.844,
+              33.453,
+              33.403,
+              34.075
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 21.6965,
+            "rounds": 4,
+            "samples": [
+              21.661,
+              22.132,
+              21.641,
+              21.732
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 21.802,
+            "rounds": 4,
+            "samples": [
+              21.782,
+              21.822,
+              21.832,
+              21.581
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 13.345,
+            "fixed": 11.663,
+            "adaptive": 11.602,
+            "control": 11.853,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 14.869,
+            "fixed": 14.498,
+            "adaptive": 14.448,
+            "control": 14.728,
+            "rounds": 5
+          }
+        }
+      }
+    },
+    "ada": {
+      "backend": "cuda",
+      "workers": 1,
+      "width": 32,
+      "code": {
+        "bytes": 123904,
+        "sha256": "1871fe34e1d47cd6c1bd7c8bf73c3775191092821679b7ef2e1be01b07e386b9",
+        "baselineSha256": "1871fe34e1d47cd6c1bd7c8bf73c3775191092821679b7ef2e1be01b07e386b9"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 40.898,
+            "rounds": 5,
+            "samples": [
+              40.818,
+              40.898,
+              40.948,
+              40.818,
+              40.988
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 46.168,
+            "rounds": 5,
+            "samples": [
+              46.238,
+              46.088,
+              46.128,
+              46.168,
+              46.348
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 215.38,
+            "rounds": 3,
+            "samples": [
+              215.38,
+              223.164,
+              214.768
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 215.5,
+            "rounds": 3,
+            "samples": [
+              215.5,
+              223.425,
+              214.899
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 116.982,
+            "rounds": 3,
+            "samples": [
+              116.832,
+              116.982,
+              117.092
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 116.872,
+            "rounds": 3,
+            "samples": [
+              116.812,
+              116.872,
+              117.073
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        }
+      },
+      "policy": {}
+    },
+    "i9-1": {
+      "backend": "serial",
+      "workers": 1,
+      "width": 8,
+      "code": {
+        "bytes": 187065,
+        "sha256": "478b68206e505a8260987664ce5aa2449dbc56489e0b6035a9c295d793cf7de1",
+        "baselineSha256": "deea13ad5aded39f7f3791688d177ef5e39e38fcbc6c181072b5439bfe5b4e14"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 177.732,
+            "rounds": 4,
+            "samples": [
+              176.621,
+              177.303,
+              178.965,
+              178.161
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 200.5775,
+            "rounds": 4,
+            "samples": [
+              201.159,
+              199.91,
+              199.996,
+              201.466
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "short": {
+          "words": {
+            "us": 142.899,
+            "rounds": 4,
+            "samples": [
+              148.859,
+              136.094,
+              136.939,
+              149.213
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": "Sensitive to library link order. These short rows never use pruning."
+          },
+          "letters": {
+            "us": 143.4425,
+            "rounds": 4,
+            "samples": [
+              149.217,
+              137.0,
+              137.668,
+              149.743
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": "Sensitive to library link order. These short rows never use pruning."
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 223.655,
+            "rounds": 4,
+            "samples": [
+              224.991,
+              224.129,
+              222.165,
+              223.181
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 222.538,
+            "rounds": 4,
+            "samples": [
+              222.491,
+              221.983,
+              222.585,
+              223.041
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 196.357,
+            "fixed": 177.1,
+            "adaptive": 175.453,
+            "control": 177.182,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 219.654,
+            "fixed": 199.891,
+            "adaptive": 199.087,
+            "control": 199.628,
+            "rounds": 5
+          }
+        },
+        "short": {
+          "words": {
+            "none": 143.578,
+            "fixed": 143.552,
+            "adaptive": 143.574,
+            "control": 143.559,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 143.621,
+            "fixed": 143.72,
+            "adaptive": 143.763,
+            "control": 143.731,
+            "rounds": 3
+          }
+        },
+        "mixed": {
+          "words": {
+            "none": 217.126,
+            "fixed": 217.071,
+            "adaptive": 217.087,
+            "control": 217.071,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 216.841,
+            "fixed": 216.847,
+            "adaptive": 216.784,
+            "control": 216.789,
+            "rounds": 3
+          }
+        }
+      }
+    },
+    "i9-16": {
+      "backend": "omp",
+      "workers": 16,
+      "width": 8,
+      "code": {
+        "bytes": 187849,
+        "sha256": "6646b4b5e76f2cb766489f3c4792fa4515f0b70a2e9da789416a2fc740b14936",
+        "baselineSha256": "cebfa0a0163f563121bba28ea6d7ac2262fbb35183dcae338fd51bf055d06fa2"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 23.3245,
+            "rounds": 8,
+            "samples": [
+              23.218,
+              23.322,
+              23.391,
+              23.327,
+              23.352,
+              23.145,
+              23.129,
+              23.378
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds."
+          },
+          "letters": {
+            "us": 25.924,
+            "rounds": 8,
+            "samples": [
+              25.826,
+              25.914,
+              32.775,
+              25.934,
+              26.004,
+              25.819,
+              25.749,
+              25.988
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 82.1695,
+            "rounds": 4,
+            "samples": [
+              81.829,
+              82.775,
+              82.51,
+              81.799
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 84.4435,
+            "rounds": 4,
+            "samples": [
+              82.101,
+              87.05,
+              86.468,
+              82.419
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 41.9435,
+            "rounds": 4,
+            "samples": [
+              41.909,
+              42.541,
+              41.978,
+              41.621
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 42.1955,
+            "rounds": 4,
+            "samples": [
+              41.509,
+              42.198,
+              43.055,
+              42.193
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 29.2,
+            "fixed": 23.921,
+            "adaptive": 23.422,
+            "control": 24.039,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 29.799,
+            "fixed": 26.013,
+            "adaptive": 26.028,
+            "control": 25.987,
+            "rounds": 5
+          }
+        }
+      }
+    },
+    "titan": {
+      "backend": "cuda",
+      "workers": 1,
+      "width": 32,
+      "code": {
+        "bytes": 125824,
+        "sha256": "4845c31f05ae0fb8a99812a4b9da0fa8ff36cd8c19084a0dd0e95fca4267adf0",
+        "baselineSha256": "4845c31f05ae0fb8a99812a4b9da0fa8ff36cd8c19084a0dd0e95fca4267adf0"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 42.064,
+            "rounds": 5,
+            "samples": [
+              41.913,
+              42.064,
+              42.066,
+              41.958,
+              42.073
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 43.454,
+            "rounds": 5,
+            "samples": [
+              43.404,
+              43.686,
+              43.45,
+              43.454,
+              43.69
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 155.37,
+            "rounds": 3,
+            "samples": [
+              155.406,
+              155.37,
+              154.817
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 155.216,
+            "rounds": 3,
+            "samples": [
+              155.631,
+              154.992,
+              155.216
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 64.129,
+            "rounds": 3,
+            "samples": [
+              63.7,
+              64.262,
+              64.129
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 64.0,
+            "rounds": 3,
+            "samples": [
+              63.719,
+              64.0,
+              64.096
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        }
+      },
+      "policy": {}
+    },
+    "gb10-1": {
+      "backend": "serial",
+      "workers": 1,
+      "width": 2,
+      "code": {
+        "bytes": 180756,
+        "sha256": "33a893cafb0296a0a4590d9a3466bee71576d4d3599c7704ea442656671f20eb",
+        "baselineSha256": "33a893cafb0296a0a4590d9a3466bee71576d4d3599c7704ea442656671f20eb"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 241.816,
+            "rounds": 4,
+            "samples": [
+              243.12,
+              241.68,
+              241.952,
+              241.456
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 297.272,
+            "rounds": 4,
+            "samples": [
+              298.832,
+              297.248,
+              297.296,
+              296.592
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "short": {
+          "words": {
+            "us": 72.096,
+            "rounds": 4,
+            "samples": [
+              72.144,
+              72.048,
+              71.968,
+              72.16
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 72.12,
+            "rounds": 4,
+            "samples": [
+              72.112,
+              72.144,
+              72.08,
+              72.128
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 388.512,
+            "rounds": 4,
+            "samples": [
+              388.848,
+              388.624,
+              388.336,
+              388.4
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 388.672,
+            "rounds": 4,
+            "samples": [
+              389.472,
+              388.624,
+              388.416,
+              388.72
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 296.16,
+            "fixed": 251.472,
+            "adaptive": 242.176,
+            "control": 251.536,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 351.792,
+            "fixed": 307.392,
+            "adaptive": 297.552,
+            "control": 307.456,
+            "rounds": 5
+          }
+        },
+        "short": {
+          "words": {
+            "none": 71.585,
+            "fixed": 71.584,
+            "adaptive": 71.6,
+            "control": 71.584,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 71.617,
+            "fixed": 71.664,
+            "adaptive": 71.632,
+            "control": 71.632,
+            "rounds": 3
+          }
+        },
+        "mixed": {
+          "words": {
+            "none": 388.592,
+            "fixed": 388.24,
+            "adaptive": 388.208,
+            "control": 388.288,
+            "rounds": 3
+          },
+          "letters": {
+            "none": 388.64,
+            "fixed": 388.352,
+            "adaptive": 388.288,
+            "control": 388.56,
+            "rounds": 3
+          }
+        }
+      }
+    },
+    "gb10-20": {
+      "backend": "omp",
+      "workers": 20,
+      "width": 2,
+      "code": {
+        "bytes": 180604,
+        "sha256": "b3796ee769de82a63e986cd514c7598f580710f4f293202e817096e30e7de484",
+        "baselineSha256": "b3796ee769de82a63e986cd514c7598f580710f4f293202e817096e30e7de484"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 29.024,
+            "rounds": 8,
+            "samples": [
+              2998.86,
+              28.816,
+              29.088,
+              29.024,
+              28.944,
+              29.12,
+              28.928,
+              29.024
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds. Includes a stall near 3 ms, also seen in the duplicate control."
+          },
+          "letters": {
+            "us": 41.816,
+            "rounds": 8,
+            "samples": [
+              41.904,
+              41.808,
+              41.712,
+              41.792,
+              41.872,
+              41.776,
+              41.824,
+              41.872
+            ],
+            "source": "map/evidence/teams.tsv",
+            "note": "Fresh team repeats, separate from the initial four rounds."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 31.264,
+            "rounds": 4,
+            "samples": [
+              31.456,
+              30.816,
+              31.344,
+              31.184
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 31.696,
+            "rounds": 4,
+            "samples": [
+              31.344,
+              30.032,
+              32.048,
+              33.296
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 44.984,
+            "rounds": 4,
+            "samples": [
+              44.816,
+              45.28,
+              45.088,
+              44.88
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          },
+          "letters": {
+            "us": 45.088,
+            "rounds": 4,
+            "samples": [
+              2998.35,
+              45.024,
+              45.152,
+              44.832
+            ],
+            "source": "map/evidence/unified.tsv",
+            "note": ""
+          }
+        }
+      },
+      "policy": {
+        "standard": {
+          "words": {
+            "none": 40.352,
+            "fixed": 36.256,
+            "adaptive": 28.688,
+            "control": 36.144,
+            "rounds": 5
+          },
+          "letters": {
+            "none": 45.536,
+            "fixed": 42.848,
+            "adaptive": 41.968,
+            "control": 42.896,
+            "rounds": 5
+          }
+        }
+      }
+    },
+    "spark": {
+      "backend": "cuda",
+      "workers": 1,
+      "width": 32,
+      "code": {
+        "bytes": 154752,
+        "sha256": "1689dbd35fb92232a86371e051afad01847c89acb4ccab15ecd495cbe846744d",
+        "baselineSha256": "1689dbd35fb92232a86371e051afad01847c89acb4ccab15ecd495cbe846744d"
+      },
+      "times": {
+        "standard": {
+          "words": {
+            "us": 33.776,
+            "rounds": 5,
+            "samples": [
+              33.872,
+              33.665,
+              33.712,
+              33.904,
+              33.776
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 35.792,
+            "rounds": 5,
+            "samples": [
+              35.504,
+              35.696,
+              35.792,
+              35.872,
+              35.792
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "short": {
+          "words": {
+            "us": 55.152,
+            "rounds": 3,
+            "samples": [
+              55.152,
+              52.048,
+              55.68
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 55.264,
+            "rounds": 3,
+            "samples": [
+              55.264,
+              52.272,
+              55.6
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        },
+        "mixed": {
+          "words": {
+            "us": 58.32,
+            "rounds": 3,
+            "samples": [
+              58.32,
+              58.384,
+              58.24
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          },
+          "letters": {
+            "us": 58.416,
+            "rounds": 3,
+            "samples": [
+              58.416,
+              58.448,
+              58.288
+            ],
+            "source": "map/evidence/timings.tsv",
+            "note": "Measured E6 call. Its CUDA kernel has the same instruction bytes as E7."
+          }
+        }
+      },
+      "policy": {}
+    }
+  },
+  "coverage": {
+    "2": {
+      "standard": {
+        "words": {
+          "runs": 1521,
+          "packed": 915,
+          "staged": 0,
+          "disjoint": 8,
+          "plain": 28,
+          "eligible": 84,
+          "pairs": 2556,
+          "blockBytes": 75096,
+          "fixedBlockBytes": 80230,
+          "unprunedBlockBytes": 106464,
+          "inspected": 4223,
+          "probes": 422,
+          "tightened": 205
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 2436,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 28,
+          "eligible": 92,
+          "pairs": 2556,
+          "blockBytes": 76760,
+          "fixedBlockBytes": 82190,
+          "unprunedBlockBytes": 108216,
+          "inspected": 4297,
+          "probes": 428,
+          "tightened": 210
+        }
+      },
+      "short": {
+        "words": {
+          "runs": 0,
+          "packed": 32640,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 0,
+          "eligible": 0,
+          "pairs": 32640,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 32640,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 0,
+          "eligible": 0,
+          "pairs": 32640,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        }
+      },
+      "mixed": {
+        "words": {
+          "runs": 0,
+          "packed": 2607,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 1953,
+          "eligible": 0,
+          "pairs": 4560,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 2607,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 1953,
+          "eligible": 0,
+          "pairs": 4560,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        }
+      }
+    },
+    "8": {
+      "standard": {
+        "words": {
+          "runs": 1521,
+          "packed": 915,
+          "staged": 4,
+          "disjoint": 0,
+          "plain": 84,
+          "eligible": 32,
+          "pairs": 2556,
+          "blockBytes": 25080,
+          "fixedBlockBytes": 26016,
+          "unprunedBlockBytes": 36000,
+          "inspected": 571,
+          "probes": 60,
+          "tightened": 26
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 2436,
+          "staged": 4,
+          "disjoint": 0,
+          "plain": 84,
+          "eligible": 32,
+          "pairs": 2556,
+          "blockBytes": 25032,
+          "fixedBlockBytes": 26016,
+          "unprunedBlockBytes": 36000,
+          "inspected": 570,
+          "probes": 60,
+          "tightened": 29
+        }
+      },
+      "short": {
+        "words": {
+          "runs": 0,
+          "packed": 32640,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 0,
+          "eligible": 0,
+          "pairs": 32640,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 32640,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 0,
+          "eligible": 0,
+          "pairs": 32640,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        }
+      },
+      "mixed": {
+        "words": {
+          "runs": 0,
+          "packed": 2607,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 1953,
+          "eligible": 0,
+          "pairs": 4560,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        },
+        "letters": {
+          "runs": 0,
+          "packed": 2607,
+          "staged": 0,
+          "disjoint": 0,
+          "plain": 1953,
+          "eligible": 0,
+          "pairs": 4560,
+          "blockBytes": 0,
+          "fixedBlockBytes": 0,
+          "unprunedBlockBytes": 0,
+          "inspected": 0,
+          "probes": 0,
+          "tightened": 0
+        }
+      }
+    }
+  },
+  "files": {
+    "map/evidence/unified.tsv": "2b6290e814e25e831bd74fd4f6f7ab518db09fa5e67ca95f459c1ca55376eab1",
+    "map/evidence/teams.tsv": "96644313f6407864539fa49361ebae52dd96aca62292705f8990f597758805c0",
+    "map/evidence/unified-builds.tsv": "f136137a7801eeb9b270fe08131f7e58074d28f3147447178f40516d636d0072",
+    "map/evidence/policy.tsv": "fe2dc434d94a494674ce0aef618b956ded6eb9fdece2f0693c2138c25c64c6b3",
+    "map/evidence/work.tsv": "99082017514ae3bc7fd6d2fd0a59502e18a883181174c18b91a2c5ca18b1cfa6",
+    "map/evidence/timings.tsv": "15bccc4d5e147e28e5f9032dfcdff32adf6ea9f744a870a6010f6c9881cc74bb",
+    "map/evidence/builds.tsv": "12dfea076b436bc5bb8205c3cb50f5d6bb52a46b59936e81727730553d41673c"
+  }
+}

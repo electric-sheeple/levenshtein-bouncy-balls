@@ -3,44 +3,26 @@
 import {drawBoard} from './board.js';
 import {ends,ink} from './traffic.js';
 import {partName} from './diagram.js';
+import {labels} from './model.js';
 
 export const colors = {P:'#46f3cf', J:'#62bcff', L:'#be98ff', U:'#ffb15e', R:'#ff7ba0'};
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const tau = Math.PI * 2;
 const home = {yaw:.22, pitch:.40, x:0, y:4.38, z:0, zoom:1, panX:0, panY:0};
-const labels = {
-  P1:'Runs', P2:'Disjoint sets', P3:'Orientation',
-  J1:'Ownership', J2:'Split jobs', J3:'Rectangles', J4:'Schedule', J5:'Claim size', J6:'Placement', J7:'GPU index',
-  L1:'Packing', L2:'Texts', L3:'Stripes', L4:'Wavefront', L5:'Overlap', L6:'Pairs / vector', L7:'Pairs / block',
-  U1:'State', U2:'Block size', U3:'Masks', U4:'Build masks', U5:'Feed lanes', U6:'Skip blocks', U7:'Tile shape', U8:'Panels',
-  R1:'Distance', R2:'Output slots',
-};
-
-// The twists keep neighboring switches at different depths. The flanks of
-// the tangle carry shortcut results straight to their destination.
-const layers = [
-  ['P2','P1','P3'], ['J2','J1','J4','J3','J7','J6','J5'],
-  ['L5','L2','L4','L3','L7','L1','L6'], ['U6','U8','U3','U7','U1','U4','U2','U5'], ['R1','R2']
-];
 const space = {}, ordered = {};
 const levelY=i=>7.48-i*1.235;
-// Back and front banks are conceptual neighborhoods, not a time axis.
-// Keep their sockets stable across targets so the route, not the board, moves.
+// Stable sockets: inactive switches remain available to change the example.
 const banks=[
-  [['P1','P3'],['P2']],                      // test / orient and additional shortcuts
-  [['J1','J2','J3','J7'],['J4','J5','J6']],  // work mapping / scheduling
-  [['L1','L2','L3','L6'],['L4','L5','L7']],  // independent work / cooperating lanes
-  [['U1','U2','U7','U8'],['U6','U3','U4','U5']], // state & shape / feeding the scan
-  [['R1'],['R2']]
+  [{P1:-1.35},{P2:2.45}],
+  [{J1:-2.95,J3:2.35},{J2:.4}],
+  [{L1:-2.15,L3:1.55},{L2:-.55,L4:4.7}],
+  [{U1:-3.45,U3:.7,U5:3.25},{U2:-1.4,U4:4.5}],
+  [{R1:-3.25},{R2:1.75}]
 ];
-banks.forEach((rows,i)=>rows.forEach((row,front)=>row.forEach((id,j)=>{
-  const slots={
-    1:[i===4 ? (front?2.45:-1.35) : .42],
-    2:[-2.22,3.5], 3:[-2.2,.6,3.35],
-    4:front?[-2.34,.2,2.77,5.25]:[-3.88,-1.2,1.52,4.3]
-  };
-  ordered[id]=[slots[row.length][j],levelY(i),front ? .8 : -.8];
-})));
+const layers=banks.map(rows=>rows.flatMap(row=>Object.keys(row)));
+banks.forEach((rows,i)=>rows.forEach((row,front)=>{
+  for(const [id,x] of Object.entries(row)) ordered[id]=[x,levelY(i),front ? .8 : -.8];
+}));
 layers.forEach((row,i) => row.forEach((id,j) => {
   const t = 2*j/(row.length-1)-1;
   const x = t * [2.8,4.7,5.25,4.98,1.55][i];
@@ -201,9 +183,7 @@ function wires(ctx,points,model,origin,time,{project,sx,sy},mix,anchors,hit,focu
     const {from,to,kind}=e, a=from==='Words'?origin:points[from], d=points[to];
     const related=model.group?from[0]===model.level || to[0]===model.level:
       !model.hover && (from===current || to===current);
-    // A cached job needs no planner inputs. The short sample also has no
-    // shortcut or saved carries; C still needs its bottom edge at R1.
-    const live=f ? to===f.id && !f.reusePlan && kind!=='skip' && from!=='U6' && !(from==='U8' && to==='U1') : related;
+    const live=f ? to===f.id : related;
     const bright=focus ? e.key===focus : live;
     const power=bright ? 1 : (focus || f || model.hover) ? .16 : kind==='choice' ? .34 : .53;
     const segment=(path,alpha=1,shift=0)=>filament(ctx,hit,e,path,ink[kind]||colors[from==='Words'?'P':from[0]],
@@ -214,19 +194,19 @@ function wires(ctx,points,model,origin,time,{project,sx,sy},mix,anchors,hit,focu
     } else if(kind==='skip') {
       // Draw the bypass outside the stack, away from unused sockets.
       if(mix) {
-        const x=from==='P1'?6.36:6.23;
-        const upper=project(x,levelY(0)-.5,0), lower=project(x,levelY(4)+.48,0);
+        const x=6.23;
+        const upper=project(x,levelY(2)-.5,0), lower=project(x,levelY(4)+.48,0);
         segment([a,{x:a.x+sx,y:a.y+sy*.57},{x:upper.x,y:upper.y-sy*.67},upper],mix);
         segment([upper,upper,lower,lower],mix,.33);
         segment([lower,{x:lower.x,y:lower.y+sy*.65},{x:d.x+sx,y:d.y},d],mix,.66);
       }
       if(mix<1) {
-        const x=origin.x+(from==='P1'?1:-1)*sx*7.7;
+        const x=origin.x+sx*7.7;
         segment([a,{x,y:a.y+dy*.10},{x,y:d.y-dy*.04},d],1-mix);
       }
     } else if(from[0]===to[0]) {
       // Route long spans through the gap between banks instead of arching
-      // into the deck above (e.g. the J1 → J7 wave table behind P2).
+      // into the deck above.
       const bank=ordered[from][2]===ordered[to][2]?ordered[from][2]:0;
       const bend=blend(i%2 ? .42 : -.42,bank?-.35*bank:-.45,mix)*sy*clamp(Math.abs(dx)/sx*.47,.7,1.65);
       segment([a,{x:a.x+dx*.27,y:a.y+bend},{x:d.x-dx*.25,y:d.y+bend},d]);
@@ -399,6 +379,7 @@ export function createSky(box,actions) {
     origin={x:width/2,y:clamp(height*.065,29,60)};
     place(problem,origin);
     const cursor=problem.querySelector('.reading');
+    letter=null;
     if(cursor) {
       const r=cursor.getBoundingClientRect(), parent=box.getBoundingClientRect();
       letter={x:r.left+r.width/2-parent.left,y:r.bottom-parent.top};
@@ -446,9 +427,9 @@ export function createSky(box,actions) {
       // flying into the first arbitrary resource associated with a decision.
       const f=model.beat, start=points[f.id];
       const t=motion && model.playing?clamp((now-started)/f.duration,0,1):.5;
-      const link=f.id==='U1'?hit.find(r=>r.e.from===model.feed && r.e.to==='U1'):
-        f.id==='R2'?hit.find(r=>r.e.part==='memory' && r.e.kind==='out'):null;
-      const p=link?curve(...link.path)(t):f.compare?curve(letter,letter,start,start)(t):start;
+      const link=f.id==='U2'?hit.find(r=>r.e.from==='U1' && r.e.to==='U2'):
+        f.id==='R2'?hit.find(r=>r.e.part && r.e.kind==='out'):null;
+      const p=link?curve(...link.path)(t):f.compare && letter?curve(letter,letter,start,start)(t):start;
       place(token,{x:p.x,y:p.y-20});
     }
     if(moving || motion) schedule();
@@ -546,7 +527,7 @@ export function createSky(box,actions) {
       }
       model=next;
       const f=next.beat;
-      const glyph=f?.compare?f.byte:f?.id==='U1'?f.hits.map(v=>Number(v)+Number(next.numeric)).join(''):
+      const glyph=f?.compare?f.byte:f?.id==='U2' && f.hits?f.hits.map(Number).join(''):
         f?.id[0]==='R'?String(next.total):'';
       token.hidden=!glyph;
       token.textContent=glyph;
@@ -556,9 +537,7 @@ export function createSky(box,actions) {
         el.classList.toggle('in-level',Boolean(next.group && active && id[0]===next.level));
         el.classList.toggle('changed',next.changed.has(id));
         el.classList.toggle('traced',next.clients.includes(id));
-        el.classList.toggle('pending',next.pending.has(id));
-        el.classList.toggle('override',Boolean(next.overrides[id]));
-        el.lastElementChild.textContent=next.overrides[id] || labels[id];
+        el.lastElementChild.textContent=labels[id];
         el.classList.toggle('now',id===next.beat?.id);
         el.setAttribute('aria-pressed',String(next.pinned && id===next.selected));
         el.setAttribute('aria-label',next.names[id]);

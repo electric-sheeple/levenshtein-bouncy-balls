@@ -1,9 +1,9 @@
 # Four ways to divide the same edit matrix
 
-[Open the interactive map](https://electric-sheeple.github.io/levenshtein-bouncy-balls/).
+[Open the classic interactive map](https://electric-sheeple.github.io/levenshtein-bouncy-balls/classic/).
 Select a route or a hardware component, then step through the example. The decision IDs below
 also work in the site's decision index. This page records the original four routes.
-The [fifth route, MyersPacked](https://electric-sheeple.github.io/levenshtein-bouncy-balls/#explorer?route=mp),
+The [fifth route, MyersPacked](https://electric-sheeple.github.io/levenshtein-bouncy-balls/classic/#explorer?route=mp),
 uses a validated plan; the [new comparison](../results/myers-packed/) measures all five
 with changed and identical warm-up lists.
 
@@ -164,13 +164,19 @@ register pressure, cache traffic or memory bandwidth across machines.
 [width]: ../results/route-a2/width.tsv
 [c-probes]: ../results/route-c/choices.tsv
 
-## Updating the explorer
+## Updating the explorers
 
 The site is static. Serve it with `python3 -m http.server --directory docs`; no build or
 external services are needed. GitHub Pages publishes the selected branch’s `/docs` folder.
 
-Run `python3 bench/map_data.py` after changing the checked-in measurements.
+The [current map](index.html) follows one E7 [solver snapshot](map/levenshtein.cpp).
+[The path model](map/model.js) describes representative pairs, not benchmark calls.
+Run `node bench/test_solver_map.mjs` (Node 22.7+) to check the traces against scalar
+edit distance and `python3 bench/solver_map.py --check` to verify the source and timings.
+The latter works offline; only `--refresh` needs the E7 history.
+
+For [Classic](classic/index.html), run `python3 bench/map_data.py` after changing the checked-in measurements.
 `python3 bench/map_data.py --check` verifies the published JSON. Keep the source revision
-and line links in [the viewer](map/app.js) and [decision index](map/choices.js) in sync with
-the data. The [MyersPacked mappings](map/packed.js) describe the pinned PR source. Its
-[author's report](map/notes.js) stays separate from our matched timings in both warm-up modes.
+and line links in [the viewer](classic/map/app.js) and [decision index](classic/map/choices.js) in sync with
+the data. The [MyersPacked mappings](classic/map/packed.js) describe the pinned PR source. Its
+[author's report](classic/map/notes.js) stays separate from our matched timings in both warm-up modes.
