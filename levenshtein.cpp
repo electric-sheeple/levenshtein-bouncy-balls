@@ -933,7 +933,7 @@ struct Tile {
             // Retired blocks stay frozen: their vertical sums still give
             // the prefix at the top of the live band.
             std::array<Index, lanes> edge{};
-            const Size probe = Dual ? 0 : path.probe(j, bits);
+            const Size probe = path.probe(j, bits);
             for (Size h = 1; h <= end; ++h) {
                 for (Size i = 0; i < lanes; ++i)
                     edge[i] += bits - state[h - 1].sum(i, ~Bits{});
