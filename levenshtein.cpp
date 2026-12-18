@@ -89,7 +89,16 @@ struct Frontier {
 // costs at least max(b-a+2x, a-b+2y) - gain. Invert both inequalities
 // for a cost at most cap. Use the outer bounds if several words share y.
 struct Corridor {
-    Length along, shortest, longest, cap;
+    Length along, shortest, longest;
+    Length cap = std::max(along, longest);
+
+    // Follow the main diagonal, offset to align the remaining suffixes
+    // when the cross axis is longer. Only probe complete blocks shared
+    // by all owners. A byte seam has unit blocks.
+    ALPAKA_FN_HOST_ACC Length probe(Length x, Length block = 1) const {
+        const Size target = Size{x} + (std::max(along, shortest) - along);
+        return std::min<Size>(shortest, target + block / 2) / block;
+    }
 
     // Completing a path through (x,y) costs at most its prefix distance
     // plus the longer remaining suffix. Use the least gain across owners.
@@ -333,6 +342,13 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE T warp_sum(Acc auto const& acc, T value) {
     return value;
 }
 
+// Count set bits across a distributed range of masks or encoded differences.
+ALPAKA_FN_ACC ALPAKA_FN_INLINE Length tally(Acc auto const& acc, Length n, auto bits_at) {
+    Length hits = 0;
+    for (auto i : distribute(acc, n)) hits += alpaka::popcount(bits_at(i.x()));
+    return warp_sum(acc, hits);
+}
+
 // Read the same logical pattern order when building masks and storing
 // scores. A linear row starts at zero; a circular row wraps at most once.
 struct Window {
@@ -462,6 +478,16 @@ struct Seam {
     Byte* data;
     Length incoming;
     bool outgoing;
+
+    // The change in gain is 1 - horizontal difference: popcount(0, 1, 3).
+    // The clipped tail contributes zero. Lane zero writes this edge; all
+    // lanes read it before the next panel can reuse the same storage.
+    ALPAKA_FN_ACC static Length gain(Acc auto const& acc, const Byte* edge, Length first, Length end) {
+        onAcc::syncBlockThreads(acc);
+        const Length sum = tally(acc, end - first, [&](Length j) { return Index{edge[first + j]}; });
+        onAcc::syncBlockThreads(acc);
+        return sum;
+    }
 };
 
 template<class V, Placement shape, Schedule pace>
@@ -669,35 +695,34 @@ struct Stripe {
 
     // Rebuild masks at the start of each panel. A SIMD pack takes one panel
     // and scores each owner at its own length. A warp can accumulate several
-    // panels for one owner, with a seam buffer between them.
+    // panels for one owner. Specialize on the presence of a seam so the
+    // compiler need not carry panel bookkeeping through a one-panel sweep.
+    template<class Buffer = std::nullptr_t>
     ALPAKA_FN_ACC ALPAKA_FN_INLINE static void staged(Acc auto const& acc, Triangle result, Word text,
-                                                      auto patterns, Index count, Alphabet used, Byte* buffer = nullptr) {
-        static_assert(stages > 1 && (local || owners == 1));
+                                                      auto patterns, Index count, Alphabet used, Buffer buffer = nullptr) {
+        constexpr bool linked = !std::is_null_pointer_v<Buffer>;
+        static_assert(stages > 1 && (local || owners == 1) && !(local && linked));
         const Index lane = warp::getLaneIdx(acc);
         // A pack drains its whole physical panel, even for shorter owners.
         // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
         long prefix = text.length;
-        // The previous right edge gives a path to (x, text.length), even
-        // when clipped. Deleting the remaining rows completes that path.
-        // This bound cannot grow: a row increases the score by at most one.
+        Corridor path{extent, text.length, text.length};
         auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
-            if (extent <= capacity) return {0, text.length};
-            Corridor path{extent, text.length, text.length, text.length};
-            path.tighten(x, text.length, Size{x} + text.length - prefix);
+            if constexpr (!linked) return {0, text.length};
             // Inside the panel use gain <= 2 min(x,y) to bound the text span.
             const Length end = x + n;
             return {x - std::min(x, path.last_x()), end + std::min(text.length - end, path.last_y())};
         };
-        Frontier::walk(extent, capacity, text.length, project,
+        Frontier::walk(extent, linked ? capacity : extent, text.length, project,
                        [&](Cut rows, Length, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
             Stripe wave;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, count, patterns, used, rows.first);
             const Fragment part{table, text.length, {text.data}, place(rows, lane)};
-            const bool more = rows.remaining > capacity;
-            if (extent <= capacity) wave.sweep(part, acc);
-            else if constexpr (!local) {
+            const bool more = linked && rows.remaining > capacity;
+            if constexpr (!linked) wave.sweep(part, acc);
+            else {
                 // Extend a truncated incoming edge by +1. The left edge is
                 // already +1; the total below extends the right edge to text.length.
                 const Seam seam{buffer + live.first, previous - live.first, more};
@@ -707,8 +732,14 @@ struct Stripe {
                 const Word& p = patterns[i];
                 const long delta = wave.score(p, i, 0, part.binding);
                 const int total = warp_sum(acc, static_cast<int>(delta));
-                if (more) prefix += total;
-                else if (!lane) result.put(text, p, prefix + total);
+                if (more) {
+                    prefix += total;
+                    // Recover the gain at the probe by backing up from the
+                    // right edge. The seam already holds the differences.
+                    const Length x = rows.first + capacity, y = path.probe(x);
+                    const Size gain = Size{x} + text.length - prefix;
+                    path.tighten(x, y, gain - Seam::gain(acc, buffer, y, live.end));
+                } else if (!lane) result.put(text, p, prefix + total);
             }
         });
     }
@@ -766,15 +797,11 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle resu
 // Count one byte across the threads of a warp and the elements of a pack.
 ALPAKA_FN_ACC ALPAKA_FN_INLINE Length occurrences(Acc auto const& acc, Word text, Byte c) {
     constexpr unsigned width = lanes_of<ALPAKA_TYPEOF(acc)> == 1 ? 64 : 1;
-    Length hits = 0;
     const auto chunks = text.length / width;
-    for (auto i : distribute(acc, chunks)) {
-        const auto bytes = load<width>(text.data + i.x() * width);
-        hits += alpaka::popcount((bytes == c).toBits());
-    }
+    Length hits = tally(acc, chunks, [&](Length i) { return (load<width>(text.data + i * width) == c).toBits(); });
     if constexpr (width > 1)
         hits += std::count(text.data + chunks * width, text.data + text.length, c);
-    return warp_sum(acc, hits);
+    return hits;
 }
 
 // One text row, from a singleton run on a warp to a batch on the CPU.
@@ -892,7 +919,7 @@ struct Tile {
         const Words bounds = patterns.bounds(slots);
         const Size shortest = bounds.back().length, longest = bounds.front().length;
         // A common cost bound covers every pattern in the pack.
-        Corridor path{n, shortest, longest, std::max(n, longest)};
+        Corridor path{n, shortest, longest};
         // Fixed sections take whole ticks. The pruning intervals are
         // multiples of the active tick width (48 × 1 or 10 × 2 bytes).
         const Size stop = height > max_height ? 0 : n - n % Steps;
@@ -904,9 +931,7 @@ struct Tile {
             // Retired blocks stay frozen: their vertical sums still give
             // the prefix at the top of the live band.
             std::array<Index, lanes> edge{};
-            // On narrow packs, probe the block boundary nearest the diagonal
-            // of the remaining suffixes; do not probe past any pattern.
-            const Size probe = Dual ? 0 : std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
+            const Size probe = Dual ? 0 : path.probe(j, bits);
             for (Size h = 1; h <= end; ++h) {
                 for (Size i = 0; i < lanes; ++i)
                     edge[i] += bits - state[h - 1].sum(i, ~Bits{});
@@ -1094,8 +1119,9 @@ struct Jobs {
 
         // Circular ranks scatter tall pairs. Their ordinary triangle
         // indices still fit exactly in the allocated seam storage.
-        Byte* seam = pattern.length > Wave::capacity ? boundaries + (pairs(b) + a) * longest : nullptr;
-        Wave::staged(acc, result, text, std::array{pattern}, 1, {}, seam);
+        if (pattern.length > Wave::capacity)
+            Wave::staged(acc, result, text, std::array{pattern}, 1, {}, boundaries + (pairs(b) + a) * longest);
+        else Wave::staged(acc, result, text, std::array{pattern}, 1, {});
     }
 };
 
