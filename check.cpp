@@ -352,6 +352,13 @@ void check_boundaries() {
     for (char& byte : tall) byte = static_cast<char>(1 + random() % 255);
     check({tall, "\xff" + tall, tall.substr(1) + "\x01", tall.substr(1024), ""});
 
+    // At 2049 x 2050 the cheapest path can hug either edge of the
+    // clipping bound. A shorter overlap misses the final 'b', so a
+    // one-column error at the panel boundary loses the saving.
+    const std::string overlap = std::string(1024, 'a') + "b";
+    check({std::string(1024, 'x') + overlap, overlap + std::string(1025, 'y')});
+    check({overlap + std::string(1024, 'y'), std::string(1025, 'x') + overlap});
+
     // Two interior panels each read and overwrite the same boundary.
     // Shift by one less than the warp width, then by one more.
     const std::string four = tall + tall.substr(0, 1024);
