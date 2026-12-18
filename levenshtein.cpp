@@ -63,10 +63,39 @@ struct Cut {
         first = std::min(first, extent); // Even an empty cut points within or just past the word.
         return {first, extent - first};
     }
+};
 
-    // A nonempty range has a positive stride. The last panel can be partial.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void each(Length extent, Length stride, auto visit) {
-        for (Length i = 0; i < extent; i += stride) visit(Cut{i, extent - i});
+// Sweep along one axis. On the other, the live interval can retire a
+// prefix and expose a suffix. The previous end bounds the incoming edge.
+struct Frontier {
+    Length first, end;
+
+    ALPAKA_FN_HOST_ACC constexpr Length size() const { return end - first; }
+
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void walk(Length extent, Length step, Length limit,
+                                                        auto project, auto visit) {
+        Frontier live{};
+        for (Length i = 0; i < extent; i += step) {
+            const Cut cut{i, extent - i};
+            const Length n = cut.take(step), previous = live.end;
+            const auto next = project(i, n, live);
+            live = {next.first, std::clamp(next.end, previous, limit)};
+            visit(cut, n, live, previous);
+        }
+    }
+};
+
+// At (x,y) the gain is x+y-distance(x,y). For lengths a,b a completion
+// costs at least max(b-a+2x, a-b+2y) - gain. Invert both inequalities
+// for a cost at most cap. Use the outer bounds if several words share y.
+struct Corridor {
+    Length along, shortest, longest, cap;
+
+    ALPAKA_FN_HOST_ACC Length last_x(Length gain = 0) const {
+        return (Size{along} + cap - shortest + gain) / 2;
+    }
+    ALPAKA_FN_HOST_ACC Length last_y(Length gain = 0) const {
+        return (Size{longest} + cap - along + gain) / 2;
     }
 };
 
@@ -417,15 +446,16 @@ struct Fragment {
     std::array<const Byte*, 2> text;
     Binding binding{};
 
-    Fragment section(Size block, Size j, Size n) const {
-        return {table.shifted(block * table.width), n, {text[0] + j, text[1] ? text[1] + j : nullptr}};
+    ALPAKA_FN_HOST_ACC Fragment section(Length j, Length n) const {
+        return {table, n, {text[0] + j, text[1] ? text[1] + j : nullptr}, binding};
     }
 };
 
 // An optional link between panels. Its presence selects the cyclic shuffle.
 struct Seam {
-    const Byte* input;
-    Byte* output;
+    Byte* data;
+    Length incoming;
+    bool outgoing;
 };
 
 template<class V, Placement shape, Schedule pace>
@@ -518,11 +548,11 @@ struct Stripe {
     // Horizontal differences enter at the top. With no preceding panel
     // the top edge is +1 (zero bits); later stages consume delayed carries.
     template<class Link>
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> top(Binding binding, Length t, Length length, Link seam) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry<V> top(Binding binding, Length t, Link seam) const {
         const Index lane = binding.lane;
         Bits edge = 0;
         if constexpr (!std::is_null_pointer_v<Link>)
-            if (!lane && seam.input && t < length) edge = seam.input[t];
+            if (!lane && t < seam.incoming) edge = seam.data[t];
         // Selecting each bit separately matters in the unrolled CUDA loop.
         auto inject = [&](V v, Bits bit) ALPAKA_LAMBDA_INLINE { return !local && !lane ? V::fill(bit) : v; };
         return {inject(tail.front().nonpositive, edge & 1), inject(tail.front().negative, edge >> 1)};
@@ -538,9 +568,9 @@ struct Stripe {
         for (Size j = 1; j < pace.delay; ++j) tail[j - 1] = tail[j];
         tail.back() = forward<wrap>(acc, binding.lane, across);
         if constexpr (wrap)
-            if (!binding.lane && seam.output && t >= binding.drain) {
+            if (!binding.lane && seam.outgoing && t >= binding.drain) {
                 const auto out = tail.back();
-                seam.output[t - binding.drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
+                seam.data[t - binding.drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
             }
     }
 
@@ -576,7 +606,7 @@ struct Stripe {
             tail.fill({map(lane, [](Position pos) ALPAKA_LAMBDA_INLINE { return Bits(pos.stage != 0); }), V{}});
         clock(binding, length, [&](Length t, bool commit) ALPAKA_LAMBDA_INLINE {
             std::array<Carry<V>, pace.bytes> carry{};
-            if constexpr (pace.delay) carry[0] = top(binding, t, length, seam);
+            if constexpr (pace.delay) carry[0] = top(binding, t, seam);
             auto block = [&](Size i) ALPAKA_LAMBDA_INLINE {
                 // For a horizontal row, load live and match bits from the same
                 // slots. A vertical stack instead advances the block address.
@@ -587,6 +617,9 @@ struct Stripe {
                     const V match = map(base, [&](Position pos) ALPAKA_LAMBDA_INLINE {
                         const auto j = static_cast<std::ptrdiff_t>(t + k) - lag(pos.stage);
                         if (pace.delay && local && static_cast<Length>(j) >= length) return Bits{}; // Warp input is padded.
+                        // A clipped panel can start inside the text, past the zero padding.
+                        if constexpr (!std::is_null_pointer_v<Link>)
+                            if (j < 0) return Bits{};
                         return table.get(text[pos.stream][j], pos.block(i), pos.slot());
                     });
                     const auto across = state[i].edge(match, carry[k], live);
@@ -639,15 +672,28 @@ struct Stripe {
         // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
         long prefix = text.length;
-        Cut::each(extent, capacity, [&](Cut rows) ALPAKA_LAMBDA_INLINE {
+        // Advance down the pattern. With no measured edge, gain <= 2 min(x,y):
+        // only text columns from x - last_x(0) through x + last_y(0) can matter.
+        auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
+            if (extent <= capacity) return {0, text.length};
+            const Corridor path{extent, text.length, text.length, text.length};
+            const Length end = x + n;
+            return {x - std::min(x, path.last_x()), end + std::min(text.length - end, path.last_y())};
+        };
+        Frontier::walk(extent, capacity, text.length, project,
+                       [&](Cut rows, Length, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
             Stripe wave;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, count, patterns, used, rows.first);
             const Fragment part{table, text.length, {text.data}, place(rows, lane)};
             const bool more = rows.remaining > capacity;
             if (extent <= capacity) wave.sweep(part, acc);
-            else if constexpr (!local)
-                wave.sweep(part, acc, Seam{rows.first ? buffer : nullptr, more ? buffer : nullptr});
+            else if constexpr (!local) {
+                // Extend a truncated incoming edge by +1. The left edge is
+                // already +1; the total below extends the right edge to text.length.
+                const Seam seam{buffer + live.first, previous - live.first, more};
+                wave.sweep(part.section(live.first, live.size()), acc, seam);
+            }
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[i];
                 const long delta = wave.score(p, i, 0, part.binding);
@@ -837,52 +883,53 @@ struct Tile {
         const Words bounds = patterns.bounds(slots);
         const Size shortest = bounds.back().length, longest = bounds.front().length;
         // A common cost bound covers every pattern in the pack.
-        Size begin = 0, end = prune ? 0 : height, cap = std::max(n, longest);
+        Corridor path{n, shortest, longest, std::max(n, longest)};
         // Fixed sections take whole ticks. The pruning intervals are
         // multiples of the active tick width (48 × 1 or 10 × 2 bytes).
         const Size stop = height > max_height ? 0 : n - n % Steps;
         const Size interval = prune ? (Dual ? 48 : 20) : stop;
         const Fragment input{table, n, {text.data, Dual ? texts[1].data : nullptr}};
-        Cut::each(stop, interval, [&](Cut bytes) {
-            const Size j = bytes.first, length = bytes.take(interval);
-            if (prune) {
-                // Retired blocks stay frozen: their vertical sums still give
-                // the prefix at the top of the live band.
-                std::array<Index, lanes> edge{};
-                // On narrow packs, probe the block boundary nearest the diagonal
-                // of the remaining suffixes; do not probe past any pattern.
-                const Size probe = Dual ? 0 : std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
-                // At each boundary, S = row+j-distance(row,j). Completing
-                // through that point costs at most max(m+j,n+row) - S
-                // and at least max(m-n+2j,n-m+2*row) - S for pattern length m.
-                for (Size h = 1; h <= end; ++h) {
-                    for (Size i = 0; i < lanes; ++i)
-                        edge[i] += bits - state[h - 1].sum(i, ~Bits{});
-                    if (h == probe)
-                        cap = std::min(cap, std::max(longest + j, n + h * bits) - std::ranges::min(edge));
-                    if (h < height && 2 * j > n + cap - shortest + std::ranges::max(edge)) begin = h;
-                    // At full height there is no need to scan beyond the
-                    // probe and the first boundary that cannot be retired.
-                    else if (end == height && h >= probe) break;
-                }
-                // During the next interval S can increase by at most two per byte.
-                const Size bottom = longest + cap - n + std::ranges::max(edge);
-                end = std::clamp(blocks(length + bottom / 2), end, height);
+        auto project = [&](Size j, Size length, Frontier live) -> Frontier {
+            if (!prune) return {0, height};
+            auto [begin, end] = live;
+            // Retired blocks stay frozen: their vertical sums still give
+            // the prefix at the top of the live band.
+            std::array<Index, lanes> edge{};
+            // On narrow packs, probe the block boundary nearest the diagonal
+            // of the remaining suffixes; do not probe past any pattern.
+            const Size probe = Dual ? 0 : std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
+            // Completing through (j,row) costs at most max(m+j,n+row) - gain.
+            for (Size h = 1; h <= end; ++h) {
+                for (Size i = 0; i < lanes; ++i)
+                    edge[i] += bits - state[h - 1].sum(i, ~Bits{});
+                if (h == probe)
+                    path.cap = std::min<Size>(path.cap, std::max(longest + j, n + h * bits) - std::ranges::min(edge));
+                if (h < height && j > path.last_x(std::ranges::max(edge))) begin = h;
+                // At full height there is no need to scan beyond the
+                // probe and the first boundary that cannot be retired.
+                else if (end == height && h >= probe) break;
             }
+            // During the next interval the gain can increase by at most two per byte.
+            return {begin, blocks(length + path.last_y(std::ranges::max(edge)))};
+        };
+        Frontier::walk(stop, interval, height, project, [&](Cut bytes, Length length, Frontier live, Length) {
+            const Size begin = live.first;
             // Three-byte ticks only run on unpruned four- and five-block tiles.
             // Keep each fixed sweep out of the pruning loop: inlining all
             // heights slowed the narrow SIMD path on the Spark.
             constexpr Size low = Steps == 3 ? first_triple : 1, high = Steps == 3 ? first_tall - 1 : max_height;
-            specialize<low, high>(end - begin, [&]<Size Rows>() __attribute__((noinline)) {
+            specialize<low, high>(live.size(), [&]<Size Rows>() __attribute__((noinline)) {
                 Columns<Rows, Dual, Steps> part;
                 std::copy_n(state.data() + begin, Rows, part.state.begin());
-                part.sweep(input.section(begin, j, length));
+                auto section = input.section(bytes.first, length);
+                section.table = table.shifted(begin * table.width);
+                part.sweep(section);
                 std::copy_n(part.state.begin(), Rows, state.data() + begin);
             });
         });
         // The same one-byte sweep handles leftover bytes and arbitrary heights.
         Columns<0, Dual> whole{state};
-        if (stop < n) whole.sweep(input.section(0, stop, n - stop));
+        if (stop < n) whole.sweep(input.section(stop, n - stop));
         whole.finish(result, Dual ? texts : Words{&text, 1}, patterns, slots);
     }
 };
