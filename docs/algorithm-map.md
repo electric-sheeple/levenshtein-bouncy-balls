@@ -170,9 +170,11 @@ The site is static. Serve it with `python3 -m http.server --directory docs`; no 
 external services are needed. GitHub Pages publishes the selected branch’s `/docs` folder.
 
 The [current map](index.html) follows one E7 [solver snapshot](map/levenshtein.cpp).
-[The path model](map/model.js) describes representative pairs, not benchmark calls.
-Run `node bench/test_solver_map.mjs` (Node 22.7+) to check the traces against scalar
-edit distance and `python3 bench/solver_map.py --check` to verify the source and timings.
+[Instrumented captures](map/captures.json) drive the path for every pair in the
+eight examples, independently of benchmark timings. See the [capture instructions](../bench/solver_trace/README.md).
+Run `node bench/solver_trace/check.mjs` and `node bench/test_solver_map.mjs` (Node 22.7+)
+to check captured paths and playback against scalar edit distance.
+Run `python3 bench/solver_map.py --check` to verify the source and timings.
 The latter works offline; only `--refresh` needs the E7 history.
 
 For [Classic](classic/index.html), run `python3 bench/map_data.py` after changing the checked-in measurements.

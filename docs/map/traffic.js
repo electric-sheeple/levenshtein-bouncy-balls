@@ -37,7 +37,8 @@ export function traffic(path) {
   if(path.kind==='run') link('L1','R1','Run shortcut','A repeated byte and both lengths suffice to count usable matches.','skip');
   else {
     link('L1','L2','Shape','The execution branch constrains how the two words can be oriented.','choice');
-    link('L2','U1','Pattern bytes','Build a match table from the pattern.');
+    if(path.record.hit) link('L2','U1','Pattern window','Reuse the matching window of the retained table.');
+    else link('L2','U1','Pattern bytes','Build a match table from the pattern.');
     if(path.kind==='disjoint') {
       link('L2','L4','Text bytes','Test all the text bytes against this pattern group’s range.');
       link('L4','R1','Disjoint ranges','No match is possible, so the distance is the longer length.','skip');

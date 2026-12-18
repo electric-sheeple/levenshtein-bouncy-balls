@@ -1,11 +1,12 @@
 // Run with Node 22.7+ from the repository root: node bench/test_solver_map.mjs
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {examples, getPath, labels, rankedPaths, shapes, sourceSections, targets} from '../docs/map/model.js';
+import {defaultPair, examples, getPath, setCaptures, labels, rankedPaths, shapes, sourceSections, targets} from '../docs/map/model.js';
 import {traffic} from '../docs/map/traffic.js';
 import {parts} from '../docs/map/diagram.js';
 import {chipCorners, perspective} from '../docs/map/camera.js';
 import {framePanel, lesson, strip} from '../docs/map/trace.js';
+import {recorded} from '../docs/map/record.js';
 
 // Scalar Wagner–Fischer, including every prefix. No bit masks or clipping.
 function reference(pattern, text) {
@@ -20,11 +21,14 @@ function reference(pattern, text) {
   return d;
 }
 
+const json = name => JSON.parse(readFileSync(new URL('../docs/map/' + name + '.json', import.meta.url)));
+const captures = json('captures');
+setCaptures(captures, json('measurements').sha256);
 let paths = 0, frames = 0;
 const kinds = new Set();
 const lines = readFileSync(new URL('../docs/map/levenshtein.cpp', import.meta.url), 'utf8').trimEnd().split('\n');
 const expected = new Map();
-// First pair in the circular group; its last four x86 pairs take another path.
+// The default group pair is paired on x86; four other cells use the two-stage pack.
 const shapesByExample = { // wide CPU, narrow CPU, warp
   short: ['packed','packed','packed'], cross: ['packed','packed','wave'],
   column: ['column','column','wave'], tall: ['staged','narrow','wave'],
@@ -32,10 +36,22 @@ const shapesByExample = { // wide CPU, narrow CPU, warp
   run: ['run','run','run'], range: ['column','disjoint','wave']
 };
 for (const target of Object.values(targets)) {
-  for (const key of Object.keys(examples)) {
-    const path = getPath(target, key), trace = lesson(path);
-    const name = target.id + '/' + key;
-    assert.equal(path.kind, shapesByExample[key][target.gpu ? 2 : target.device === 'gb10' ? 1 : 0], name);
+  for (const key of Object.keys(examples)) for (const [ordinal, record] of captures.targets[target.id][key].pairs.entries()) {
+    const path = getPath(target, key, ordinal), trace = lesson(path);
+    const pair = key + '/' + ordinal, name = target.id + '/' + pair;
+    if (ordinal === defaultPair(key)) {
+      assert.equal(path, getPath(target, key), name);
+      assert.equal(path.kind, shapesByExample[key][target.gpu ? 2 : target.device === 'gb10' ? 1 : 0], name);
+    }
+    assert.equal(path.record, record, name);
+    assert.equal(trace.total, record.distance, name);
+    const card = recorded(path);
+    assert.doesNotMatch(card, /undefined|NaN|null/, name);
+    assert.ok(card.includes('out[' + ordinal + '] = ' + record.distance), name);
+    if (path.pairs > 1) {
+      assert.equal(card.match(/data-pair="/g).length, path.pairs, name);
+      assert.ok(card.includes('data-pair="' + ordinal + '" aria-pressed="true"'), name);
+    }
     const {pattern, text} = path.sample;
     const d = reference(pattern, text), m = pattern.length;
     const ids = new Set(path.steps.map(s => s.id));
@@ -51,8 +67,8 @@ for (const target of Object.values(targets)) {
     }
     for (const signals of Object.values(links.hardware)) for (const e of signals)
       assert.ok(Object.hasOwn(parts,e.part) && (target.gpu || e.part !== 'host'), name);
-    if (!expected.has(key)) expected.set(key,trace.total);
-    assert.equal(trace.total, expected.get(key), name);
+    if (!expected.has(pair)) expected.set(pair,trace.total);
+    assert.equal(trace.total, expected.get(pair), name);
     assert.deepEqual(new Set(trace.frames.map(f => f.id)), ids, name);
     assert.equal(ids.has('U2'), !path.skip, name);
     assert.equal(ids.has('U4'), path.clip, name);
@@ -90,7 +106,13 @@ for (const target of Object.values(targets)) {
     ++paths;
   }
 }
-assert.equal(paths, 72);
+assert.equal(paths, 513);
+for (const id of ['ryzen-1','ryzen-16','i9-1','i9-16']) {
+  const shape = i => getPath(targets[id], 'group', i).kind;
+  const ordinals = Array.from({length: 36}, (_, i) => i);
+  assert.deepEqual(ordinals.filter(i => shape(i) === 'staged'), [7, 14, 20, 25]);
+  assert.equal(ordinals.filter(i => shape(i) === 'paired').length, 32);
+}
 assert.deepEqual(kinds, new Set(Object.keys(shapes)));
 
 // Equal segments at different depths must converge, not stay parallel.

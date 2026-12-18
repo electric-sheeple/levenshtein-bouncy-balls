@@ -1,4 +1,4 @@
-import {machines,targets,modes,examples,shapes,levels,labels,getPath,findPath,sourceSections} from './model.js';
+import {machines,targets,modes,examples,shapes,levels,labels,getPath,setCaptures,defaultPair,findPath,sourceSections} from './model.js';
 import {diagram,graphFocus,branchPath,pathOptions,alternatives,binding,comparison,cutaway} from './graph.js';
 import {traffic,flowChip,ends} from './traffic.js';
 import {icon} from './icons.js';
@@ -6,6 +6,7 @@ import {createSky,colors} from './sky.js';
 import {chipPanel,chipSummary} from './chips.js';
 import {parts,partName} from './diagram.js';
 import {lesson,strip,framePanel} from './trace.js';
+import {recorded} from './record.js';
 import {times} from './times.js';
 
 const $=q=>document.querySelector(q);
@@ -34,6 +35,7 @@ function setPath(p) {
   path=p;
   links=traffic(p);
   trace=lesson(p);
+  if(trace.total!==p.record.distance) throw Error('Letter replay differs from recorded output');
 }
 function read() {
   const [view,query]=location.hash.slice(1).split('?'), q=new URLSearchParams(query);
@@ -41,16 +43,18 @@ function read() {
     location.replace('classic/'+location.hash);
     return;
   }
-  setPath(getPath(targets[valid(targets,q.get('target'),'ryzen-1')],valid(examples,q.get('case'),'short')));
+  setPath(getPath(targets[valid(targets,q.get('target'),'ryzen-1')],valid(examples,q.get('case'),'short'),
+    q.has('pair')?Number(q.get('pair')):undefined));
   const id=q.get('step'), part=q.get('chip');
   const value=q.has('frame')?bound(q.get('frame'),trace.frames.length-1):null;
   state={view:valid(views,view,'explorer'),id:stepById(id)?id:trace.frames[value]?.id||'L1',
     frame:value,part:Object.hasOwn(parts,part)&&(path.target.gpu||part!=='host')?part:null,
     level:valid(levels,q.get('level'),null),flow:valid(links.index,q.get('flow'),null),
+    log:view==='flight'&&q.get('record')==='1',
     layout:q.get('layout')==='tangle'?'tangle':'planes',list:valid(data.lists,q.get('list'),'standard'),
     input:q.get('input')==='letters'?'letters':'words',pin:q.get('pin')==='1'};
   if(state.flow) state.id=links.index[state.flow].id;
-  if(state.part||state.level||state.flow) state.pin=true;
+  if(state.part||state.level||state.flow||state.log) state.pin=true;
   if(frame()&&!state.pin) state.id=frame().id;
   state.section=view==='source'?bound(q.get('section'),sourceSections(path,current()).length-1):0;
   previous=null;playing=false;
@@ -58,6 +62,8 @@ function read() {
 }
 function href(view=state.view) {
   const q=new URLSearchParams({target:path.target.id,case:path.key,step:state.id});
+  if(path.ordinal!==defaultPair(path.key)) q.set('pair',path.ordinal);
+  if(view==='flight'&&state.log) q.set('record','1');
   const section=state.view==='source'?state.section:readingMask()?1:0;
   if(view==='source'&&section) q.set('section',section);
   for(const [key,value] of Object.entries({frame:state.frame,chip:state.part,level:state.level,flow:state.flow,
@@ -77,22 +83,24 @@ function sync() {
 }
 function go(view) {
   if(view===state.view) return;
+  if(state.log) clearFocus();
   playing=false;state.section=view==='source'&&readingMask()?1:0;
   history.pushState(null,'',href(view));state.view=view;
   render();window.scrollTo(0,0);
 }
 function clearFocus() {
   state.level=state.part=state.flow=null;
-  state.pin=false;
+  state.pin=state.log=false;
 }
-function change(p,jump=null) {
+function change(p,jump=null,keepLog=state.log&&!jump) {
   if(!p) return;
   const before=path, old=state.id;
   if(p!==path) previous={path,id:state.id};
   clearFocus();state.frame=null;
   setPath(p);
   state.id=stepById(jump)?jump:stepById(old)?old:'L1';
-  state.pin=playing&&Boolean(jump);
+  state.log=keepLog;
+  state.pin=state.log||playing&&Boolean(jump);
   const altered=p.steps.filter(s=>before.steps.find(b=>b.id===s.id)?.value!==s.value).map(s=>s.id);
   if(flying()) {
     $('.pickers').outerHTML=pickers();
@@ -170,7 +178,7 @@ function chamber() {
 function explorer() {
   return '<div class="map-area"><div class="map-head"><b>'+icon('explorer')+' Execution map</b>'+
     '<div class="legend"><span>Shared</span><span>CPU</span><span>GPU</span><span>Other path</span></div></div>'+
-    '<div class="graph">'+diagram(path)+'</div><div class="cue"></div>'+player()+binding(path)+'</div>';
+    '<div class="graph">'+diagram(path)+'</div><div class="cue"></div>'+player()+binding(path)+recorded(path)+'</div>';
 }
 function render() {
   clearTimeout(timer);sky?.destroy();sky=null;disconnect?.();disconnect=null;
@@ -279,14 +287,17 @@ function refreshInspector(t,s,hot) {
   // Playback can continue behind a pinned inspector. Keep its scroller,
   // focus and native drop-down intact while the scene moves.
   const frameIndex=state.pin?null:state.frame;
-  const key=[t.id,path.key,s.id,state.level,state.part,state.flow,frameIndex].join('/');
+  const key=[t.id,path.key,path.ordinal,s.id,state.level,state.part,state.flow,state.log,frameIndex].join('/');
   if(old.dataset.key===key) return;
   old.dataset.key=key;
   const timing=data.targets[t.id].times.standard.words;
   const focus=old.contains(document.activeElement)?document.activeElement.dataset.command:null;
   disconnect?.();disconnect=null;
   old.innerHTML='<div class="path-select"><span class="eyebrow">Current path <button data-command="map">↑ Back to map</button></span><label><select id="shape" aria-label="Switch to a compatible scan shape">'+pathOptions(path)+'</select>'+icon('down')+'</label>'+
-    '<small>'+examples[path.key][1]+' · Distance '+trace.total+'</small></div>'+pickStep()+inspector()+
+    '<small>'+examples[path.key][1]+' · Distance '+path.record.distance+'</small>'+
+    (state.log?cmd('decision','Return to decision',null,'← Decision'):
+      cmd('record','Inspect recorded execution',null,path.pairs===1?'View trace ↓':'Pair '+path.pairLabel+' ↓'))+
+    '</div>'+pickStep()+(state.log?recorded(path):inspector())+
     '<a class="timing" data-view="times" title="Measured over 2,556 pairs, not this example"><span>Standard list · 72 words'+(t.gpu?' · E6 kernel':'')+'</span><b>'+timing.us.toFixed(2)+' µs ↗</b></a>';
   const preview=$('.cut-view');
   if(preview)disconnect=cutaway(preview,t,hot,state.part,inspect);
@@ -314,8 +325,13 @@ function showSource() {
 
 function command(id) {
   switch(id) {
+    case 'record':
+      if(flying()) {clearFocus();state.pin=state.log=true;refresh()}
+      $('.rec-log').focus({preventScroll:true});
+      $('.rec-log').scrollIntoView({block:'nearest'});
+      break;
     case 'map': $('.workspace').scrollIntoView();break;
-    case 'undo': if(previous)change(previous.path,previous.id);break;
+    case 'undo': if(previous)change(previous.path,previous.id,state.log);break;
     case 'back': step(-1);break;
     case 'forward': step(1);break;
     case 'play': toggle();break;
@@ -349,7 +365,9 @@ function initEvents() {
       event.preventDefault();go(d.view);
     } else if(d.section) {state.section=Number(d.section);showSource()}
     else if(d.command) command(d.command);
-    else if(d.mode) change(getPath(targets[machines[path.target.host].ids[d.mode]],path.key));
+    else if(d.pair!==undefined) {
+      change(getPath(path.target,path.key,Number(d.pair)),'L1',state.log);
+    } else if(d.mode) change(getPath(targets[machines[path.target.host].ids[d.mode]],path.key,path.ordinal));
     else if(d.node||d.jump) choose(d.node||d.jump);
     else if(d.chip||d.resource) inspect(d.chip||d.resource);
     else if(d.level) {clearFocus();state.pin=true;state.level=d.level;refresh()}
@@ -361,10 +379,10 @@ function initEvents() {
         if(p) change(p,d.step);
       }
     } else if(d.compare) {
-      change(getPath(targets[d.compare],path.key),d.step);
+      change(getPath(targets[d.compare],path.key,path.ordinal),d.step);
       $('.workspace').scrollIntoView();
     } else if(d.target) {
-      previous={path,id:state.id};setPath(getPath(targets[d.target],path.key));
+      previous={path,id:state.id};setPath(getPath(targets[d.target],path.key,path.ordinal));
       clearFocus();state.frame=null;state.id='L1';go('explorer');
     } else if(d.list||d.input) {
       if(d.list) state.list=d.list;
@@ -373,7 +391,7 @@ function initEvents() {
       main.querySelector(d.list?'[data-list="'+state.list+'"]':'[data-input="'+state.input+'"]').focus({preventScroll:true});
     }
     if(!event.detail && !button.isConnected) {
-      const key=['section','mode','branch','command','resource'].find(k=>d[k]);
+      const key=['section','mode','pair','branch','command','resource'].find(k=>d[k]);
       const replacement=key?main.querySelector('[data-'+key+'="'+d[key]+'"]'):null;
       (replacement||$('#decision'))?.focus({preventScroll:true});
     }
@@ -383,12 +401,12 @@ function initEvents() {
   main.addEventListener('change',e=>{
     const {id,value}=e.target;
     const focused=document.activeElement===e.target;
-    if(id==='machine')change(getPath(targets[machines[value].ids[path.target.mode]],path.key));
+    if(id==='machine')change(getPath(targets[machines[value].ids[path.target.mode]],path.key,path.ordinal));
     if(id==='example')change(getPath(path.target,value));
-    if(id==='shape')change(findPath(path,p=>p.kind===value),'L1');
+    if(id==='shape')change(findPath(path,p=>p.kind===value),'L1',state.log);
     if(id==='alternative') {
-      const [target,key]=value.split(':');
-      change(getPath(targets[target],key),state.id);
+      const [target,key,pair]=value.split(':');
+      change(getPath(targets[target],key,Number(pair)),state.id);
     }
     if(id==='decision')choose(value);
     if(focused&&id&&!e.target.isConnected) (document.getElementById(id)||$('#decision'))?.focus({preventScroll:true});
@@ -415,7 +433,9 @@ async function load(file) {
   return file.endsWith('.json')?r.json():r.text();
 }
 try {
-  [data,source]=await Promise.all([load('measurements.json'),load('levenshtein.cpp')]);
+  const [results,code,captures]=await Promise.all([load('measurements.json'),load('levenshtein.cpp'),load('captures.json')]);
+  data=results;source=code;
+  setCaptures(captures,data.sha256);
   initEvents();read();
 } catch(error) {
   main.innerHTML='<p class="loading">Could not load the solver. Serve the docs directory over HTTP and reload. <a href="classic/">Open Classic ↗</a></p>';

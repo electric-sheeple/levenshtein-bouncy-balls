@@ -80,6 +80,7 @@ function changes(p,alt) {
   if(alt.target.host!==p.target.host || p.target.gpu!==alt.target.gpu) names.push(alt.target.name);
   if(p.target.mode!==alt.target.mode && !alt.target.gpu) names.push(modes[alt.target.mode]);
   if(alt.key!==p.key) names.push(examples[alt.key][0]);
+  else if(alt.ordinal!==p.ordinal) names.push('pair '+alt.pairLabel);
   return names.length?' → '+names.join(' · '):'';
 }
 export function pathOptions(p) {
@@ -92,13 +93,13 @@ export function pathOptions(p) {
 // Show one attainable example for each value, not independent knobs that
 // could produce combinations the C++ dispatch would never reach.
 export function alternatives(path,step) {
-  if(step.id==='L1') return ''; // Already available in Current path.
+  if(['L1','R2'].includes(step.id)) return ''; // Use the path selector or distance triangle.
   const seen=new Set([step.value]), options=[];
   for(const p of rankedPaths(path)) {
     const s=p.steps.find(s=>s.id===step.id);
     if(!s || seen.has(s.value)) continue;
     seen.add(s.value);
-    options.push('<option value="'+p.target.id+':'+p.key+'">'+s.value+changes(path,p)+'</option>');
+    options.push('<option value="'+p.target.id+':'+p.key+':'+p.ordinal+'">'+s.value+changes(path,p)+'</option>');
   }
   return !options.length?'':'<label class="inspect-select alternatives">'+
     '<select aria-label="Change this decision using a compatible path" id="alternative">'+
@@ -113,14 +114,15 @@ export function binding(path) {
     ' <button data-jump="R1">See the shortcut ↗</button></p></div>';
   const fields=(id,name,values)=>'<button data-jump="'+id+'"><code><b>'+name+'</b>{ '+
     Object.entries(values).map(([field,value])=>'.'+field+' = '+value).join(', ')+' }</code></button>';
-  return '<div class="binding"><b>Arguments to Stripe</b> <span>· non-default fields</span>'+
+  return '<div class="binding"><b>Arguments to Stripe</b> <span>· first sweep, non-default fields</span>'+
     fields('L3','Placement',stripe.placement)+fields('U2','Schedule',stripe.schedule)+
-    (stripe.schedule.bytes>1&&path.sample.text.length%stripe.schedule.bytes?'<p>The last byte uses a one-byte sweep.</p>':'')+'</div>';
+    (path.record.sections.some(s=>s[5]!==path.record.schedule.bytes)?'<p>A one-byte sweep handles the remainder.</p>':
+     path.record.sections.some(s=>s[4]!==path.record.placement.blocks)?'<p>The live block count changes between sections.</p>':'')+'</div>';
 }
 
 export function comparison(path) {
   const machine=machines[path.target.host];
-  const paths=machine.ids.map(id=>getPath(targets[id],path.key));
+  const paths=machine.ids.map(id=>getPath(targets[id],path.key,path.ordinal));
   const headings=paths.map(({target:t})=>'<th scope="col">'+modes[t.mode]+'<small>'+
     (t.gpu?t.name:t.name+' · '+t.workers+(t.workers===1?' worker':' workers'))+'</small></th>').join('');
   const rows=Object.entries(labels).map(([id,label])=>{
@@ -135,7 +137,7 @@ export function comparison(path) {
   return '<section class="compare"><h2>Same input, three paths</h2><p>'+examples[path.key].join(' · ')+
     '. Select a value to inspect the decision. A dash means this pair skips it.</p>'+
     '<table><thead><tr><th scope="col">Decision</th>'+headings+'<th scope="col">Setting</th></tr></thead><tbody>'+rows+
-    '</tbody></table><p>One representative pair per list. The letter trace shows exact prefix distances, not processor ticks. '+
+    '</tbody></table><p>The same output slot is selected in all three runs. Letter playback computes exact prefix distances, not processor ticks. '+
     'Colors on the map identify shared and device-specific functions; the inspector shows the code making each choice.</p></section>';
 }
 

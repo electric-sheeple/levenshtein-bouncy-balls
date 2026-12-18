@@ -12,7 +12,7 @@ function windowStart(n, focus) {
 // Column::edge and Column::advance on a single conceptual register. A BigInt
 // lets the carry propagate through all pattern rows without modeling padding,
 // clipped sections, lane delays or seams. Retain only the displayed columns.
-function scan(pattern, text, stops, blockRows) {
+function scan(pattern, text, stops, blockRows, panelEnd) {
   const m = pattern.length, live = bit(m) - 1n;
   const masks = new Map(), columns = [];
   for (let i = 0; i < m; ++i) {
@@ -32,8 +32,8 @@ function scan(pattern, text, stops, blockRows) {
     score += 1 - Number(!!(nonpositive & bit(m - 1))) - Number(!!(negative & bit(m - 1)));
     if (!stops.has(j)) continue;
 
-    const probe = m > 1024 && j === text.length - m + 1024;
-    const start = windowStart(m, probe ? 1023 : Math.floor((j - 1) * m / text.length));
+    const probe = panelEnd && j === text.length - m + panelEnd;
+    const start = windowStart(m, probe ? panelEnd - 1 : Math.floor((j - 1) * m / text.length));
     const bits = indices(Math.min(m, 8)).map(i => bit(start + i));
     const edge = bit(blockRows - 1);
     columns.push({
@@ -43,7 +43,7 @@ function scan(pattern, text, stops, blockRows) {
       rises: count(up), falls: count(down),
       carry: Number(!!(nonpositive & edge)) + 2 * Number(!!(negative & edge)),
       // A linked warp's first probe aligns the two remaining suffixes.
-      seam: m > 1024 ? j + count(up & (bit(1024) - 1n)) - count(down & (bit(1024) - 1n)) : null,
+      seam: panelEnd ? j + count(up & (bit(panelEnd) - 1n)) - count(down & (bit(panelEnd) - 1n)) : null,
     });
     last = j;
   }
@@ -69,10 +69,8 @@ function align(a, b) {
 }
 
 export function lesson(path) {
-  const {kind, target, steps} = path;
-  let {pattern, text} = path.sample;
+  const {kind, target, steps, capture, record, ordinal, sample: {pattern, text}} = path;
   const run = kind === 'run', bypass = run || kind === 'disjoint';
-  if (run && pattern !== pattern[0].repeat(pattern.length)) [pattern, text] = [text, pattern];
   const m = pattern.length, n = text.length;
   const frames = [];
   const has = id => steps.some(s => s.id === id);
@@ -81,13 +79,23 @@ export function lesson(path) {
   };
   const roles = run ? 'The first word is a run of “' + pattern[0] + '”. Count that byte in its partner.'
     : bypass ? 'Test these bytes against the whole pattern group’s range.'
-    : 'The pattern supplies ' + m + ' rows. The text supplies ' + n + ' columns, one per byte.';
+    : 'Word ' + record.pattern + ' supplies ' + m + ' pattern rows. Word ' + record.text + ' supplies ' + n + ' text columns.';
   for (const step of steps) {
-    if ('PJL'.includes(step.id[0]))
-      add(step.id, step.title, step.id === 'P1' ? roles : step.value);
-    if (step.id === 'U1')
-      add(step.id, step.title, bypass ? 'Build the table for the whole pattern group before testing this particular text.'
+    if ('PJL'.includes(step.id[0])) {
+      let detail = step.id === 'P1' ? roles : step.value;
+      if (step.id === 'J2')
+        detail = 'Recorded launch: ' + capture.blocks + (capture.blocks === 1 ? ' block' : ' blocks') +
+          ' × ' + capture.threads + (capture.threads === 1 ? ' thread.' : ' threads.');
+      if (step.id === 'J3')
+        detail = target.gpu ? 'Recorded writer: lane ' + record.lane + ' in block ' + record.worker + '.'
+          : 'Recorded assignment: worker ' + record.worker + ' handled tile ' + record.job + '.';
+      add(step.id, step.title, detail);
+    }
+    if (step.id === 'U1') {
+      if (record.hit) add(step.id, 'Reuse the match masks', 'Recorded cache hit: the worker already had the table for this group.');
+      else add(step.id, step.title, bypass ? 'Build the table for the whole pattern group before testing this particular text.'
         : step.value + '. Store one bit for each matching pattern row before reading the text.');
+    }
   }
 
   let total;
@@ -100,12 +108,12 @@ export function lesson(path) {
           : 'No text byte lies in the group’s byte range. Substitute the overlap, then change the length.',
       {formula: Math.max(m, n) + ' − ' + kept + ' = ' + total});
   } else {
-    const panel = kind === 'panel', split = target.gpu && kind !== 'packed';
-    const probe = panel ? n - m + 1024 : kind === 'paired' ? 48 : 20;
+    const {sections: [first, next], split, bits: blockRows, schedule: {delay}} = record;
+    const panel = kind === 'panel', panelEnd = panel ? first[1] : 0;
+    const probe = panel ? n - m + panelEnd : first[3];
     const middle = has('U4') || panel ? probe : Math.ceil(n / 2);
     const stops = new Set(n <= 8 ? indices(n).map(i => i + 1) : [1, 2, middle, n - 1, n]);
-    const blockRows = split ? 32 : 64;
-    const columns = scan(pattern, text, stops, blockRows);
+    const columns = scan(pattern, text, stops, blockRows, panelEnd);
     for (const c of columns) {
       const current = '“' + c.byte + '” · ' + c.j + ' / ' + n;
       const lookup = split ? 'Intersect the two half-byte masks.' : 'Look up the prebuilt byte mask.';
@@ -114,22 +122,25 @@ export function lesson(path) {
       add('U2', 'Advance column ' + c.j, 'Distance to the first ' + c.j + ' text ' +
         (c.j === 1 ? 'byte' : 'bytes') + ': ' + c.before + ' → ' + c.score + '.', c);
       if (c.j === 1) {
-        const transfer = split ? 'The next warp lane consumes it one tick later.'
+        const lag = delay + (delay === 1 ? ' tick' : ' ticks') + ' later.';
+        const transfer = split ? 'The next warp lane consumes it ' + lag
           : 'The next block consumes it in the same lane.';
         const delta = ['+1', '0', null, '−1'][c.carry];
         add('U3', 'Pass the bottom edge', kind === 'staged'
-          ? 'The last block in stage one sends two bits to stage two in the same vector, delayed by two ticks.'
+          ? 'The last block in stage one sends two bits to stage two in the same vector. They arrive ' + lag
           : 'At row ' + blockRows + ' the horizontal change is ' + delta + '. ' + transfer,
           kind === 'staged' ? c : {...c, formula: delta + ' → ' + c.carry.toString(2).padStart(2, '0')});
       }
       if (c.j === probe && panel) {
-        add('U5', 'Preserve the seam', 'The first panel ends at row 1,024. Encode each horizontal change (+1, 0, −1) as 0, 1, 3 for the next panel.', c);
+        add('U5', 'Preserve the seam', 'The first panel ends at row ' + panelEnd + '. Encode each horizontal change (+1, 0, −1) as 0, 1, 3 for the next panel.', c);
         add('U4', 'Bound the remaining work',
-          'At row 1,024 and column ' + probe + ', the remaining lengths agree. Substituting every remaining byte gives an upper bound.',
-          {...c, formula: c.seam + ' + ' + (m - 1024) + ' = ' + (c.seam + m - 1024)});
-      } else if (c.j === Math.min(probe, n) && !panel) {
+          'At row ' + panelEnd + ' and column ' + probe + ', the remaining lengths agree. ' +
+          'Recorded next panel: text [' + next[2] + ', ' + next[3] + '), cap ' + next[6] + '.',
+          {...c, formula: c.seam + ' + ' + (m - panelEnd) + ' = ' + (c.seam + m - panelEnd)});
+      } else if (c.j === probe && has('U4')) {
         add('U4', 'Check the live interval',
-          'Sections span up to ' + probe + ' text bytes. Only retire a block if every lane can safely skip it.', c);
+          'Recorded first cut: text [' + first[2] + ', ' + first[3] + ') used rows [' + first[0] + ', ' +
+            Math.min(first[1], m) + ') at cost cap ' + first[6] + '. The bound must be safe for every lane.', c);
       }
     }
     const last = columns.at(-1);
@@ -138,7 +149,9 @@ export function lesson(path) {
       {...last, byte: null, formula: n + ' + ' + last.rises + ' − ' + last.falls + ' = ' + total});
   }
   add('R2', 'Write ' + total + ' to the triangle',
-    'The two original input indices identify one result slot, regardless of sorting or scan direction.', {j: n});
+    'Original word indices ' + Math.min(record.text, record.pattern) + ' and ' + Math.max(record.text, record.pattern) +
+      ' identify slot ' + ordinal + ', regardless of sorting or scan direction.',
+    {j: n, formula: 'Recorded: out[' + ordinal + '] = ' + record.distance});
   return {pattern, text, total, frames, bypass, run, aligned: Math.max(m, n) <= 8 ? align(pattern, text) : null};
 }
 
@@ -180,16 +193,17 @@ export function framePanel(trace, step = 0) {
       line('Row', [...pattern.slice(f.start, f.start + 8)]) + line('Match', f.hits.map(Number)) +
       (f.compare ? '' : line('Change', f.changes.map(v => ['−1','0','+1'][v + 1]))) + '</div>';
     const portion = pattern.length > f.hits.length ? 'Rows ' + (f.start + 1) + '–' + (f.start + f.hits.length) + ' of ' + pattern.length + '. ' : '';
-    note = portion + (f.compare ? 'A 1 marks a row equal to the highlighted byte.' :
-      'Changes are relative to the row above, in the full prefix grid.');
+    note = 'Full-grid replay · ' + portion + (f.compare ? 'A 1 marks a row equal to the highlighted byte.' :
+      'Changes are relative to the row above. These bits are calculated, not recorded.');
     if (f.compare && f.skipped) note += ' Skipped ' + f.skipped + ' columns in this view.';
   } else if (trace.aligned && f.id === 'R2') {
     view = alignment(trace, f);
-    note = 'One optimal alignment. A dot marks a gap.';
+    note = 'One reconstructed alignment. A dot marks a gap.';
   } else {
     view = rows(trace, f);
     note = (trace.bypass ? 'Two words' : 'Pattern · text') + ' / ' + pattern.length + ' · ' + text.length + ' bytes';
     if (trace.bypass) note += ' · no sweep';
+    if (f.id === 'R1') note += ' · calculated independently';
   }
   return '<section class="tr-frame"><h3>' + esc(f.title) + '</h3><p>' + esc(f.detail) + '</p>' +
     '<div class="tr-sample">' + view + (f.formula ? '<strong>' + esc(f.formula) + '</strong>' : '') +
