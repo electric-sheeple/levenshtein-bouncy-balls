@@ -706,7 +706,9 @@ struct Stripe {
         // A pack drains its whole physical panel, even for shorter owners.
         // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
-        long prefix = text.length;
+        // A linked panel always contains the main diagonal. Substituting
+        // down it, then inserting to the text end, costs at most text.length.
+        Length prefix = text.length;
         Corridor path{extent, text.length, text.length};
         auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
             if constexpr (!linked) return {0, text.length};
