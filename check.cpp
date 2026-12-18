@@ -359,6 +359,11 @@ void check_boundaries() {
     check({std::string(1024, 'x') + overlap, overlap + std::string(1025, 'y')});
     check({overlap + std::string(1024, 'y'), std::string(1025, 'x') + overlap});
 
+    // At row 1024 the last four differences are +1,+1,-1,-1. Each -1
+    // adds two to the gain. Counting just one prunes the optimum (9 edits).
+    const std::string lead(1018, 'x');
+    check({lead + "cbbbaaaacc", lead + "aaaaccabbaa"});
+
     // Two interior panels each read and overwrite the same boundary.
     // Shift by one less than the warp width, then by one more.
     const std::string four = tall + tall.substr(0, 1024);
