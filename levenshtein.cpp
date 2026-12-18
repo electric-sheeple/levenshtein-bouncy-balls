@@ -303,6 +303,9 @@ struct Carry {
 
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE Carry map(auto f) const { return {f(nonpositive), f(negative)}; }
 
+    // For a single edge bit, gain is 1 minus the horizontal difference.
+    ALPAKA_FN_HOST_ACC Block gain(Index i) const { return nonpositive[i] + negative[i]; }
+
     ALPAKA_FN_HOST_ACC Carry last() const {
         constexpr Block row = std::numeric_limits<Block>::digits - 1;
         return map([](V v) ALPAKA_LAMBDA_INLINE { return v >> row; });
@@ -342,7 +345,7 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE T warp_sum(Acc auto const& acc, T value) {
     return value;
 }
 
-// Count set bits across a distributed range of masks or encoded differences.
+// Count set bits across a distributed range of masks.
 ALPAKA_FN_ACC ALPAKA_FN_INLINE Length tally(Acc auto const& acc, Length n, auto bits_at) {
     Length hits = 0;
     for (auto i : distribute(acc, n)) hits += alpaka::popcount(bits_at(i.x()));
@@ -478,16 +481,8 @@ struct Seam {
     Byte* data;
     Length incoming;
     bool outgoing;
-
-    // The change in gain is 1 - horizontal difference: popcount(0, 1, 3).
-    // The clipped tail contributes zero. Lane zero writes this edge; all
-    // lanes read it before the next panel can reuse the same storage.
-    ALPAKA_FN_ACC static Length gain(Acc auto const& acc, const Byte* edge, Length first, Length end) {
-        onAcc::syncBlockThreads(acc);
-        const Length sum = tally(acc, end - first, [&](Length j) { return Index{edge[first + j]}; });
-        onAcc::syncBlockThreads(acc);
-        return sum;
-    }
+    Length probe;
+    Length& suffix;
 };
 
 template<class V, Placement shape, Schedule pace>
@@ -602,7 +597,9 @@ struct Stripe {
         if constexpr (wrap)
             if (!binding.lane && seam.outgoing && t >= binding.drain) {
                 const auto out = tail.back();
-                seam.data[t - binding.drain] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
+                const Length j = t - binding.drain;
+                seam.data[j] = Byte(out.nonpositive[0] | (out.negative[0] << 1));
+                if (j >= seam.probe) seam.suffix += out.gain(0);
             }
     }
 
@@ -687,7 +684,7 @@ struct Stripe {
             // Undo padding using the edges queued at the receiving stage.
             if (stage + 1 < shape.local_stages) {
                 const Index next = Local::item(pos.adjacent(1).lane());
-                for (auto y : tail) sum += y.nonpositive[next] + y.negative[next];
+                for (auto y : tail) sum += y.gain(next);
             }
         }
         return sum;
@@ -706,9 +703,10 @@ struct Stripe {
         // A pack drains its whole physical panel, even for shorter owners.
         // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
-        // A linked panel always contains the main diagonal. Substituting
-        // down it, then inserting to the text end, costs at most text.length.
-        Length prefix = text.length;
+        // Keep each lane's signed contribution modulo Length. Only the
+        // reduced distance and bound must fit: both are at most text.length
+        // on linked panels, by substitution along the diagonal and insertion.
+        Length carried = 0;
         Corridor path{extent, text.length, text.length};
         auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
             if constexpr (!linked) return {0, text.length};
@@ -717,31 +715,32 @@ struct Stripe {
             return {x - std::min(x, path.last_x()), end + std::min(text.length - end, path.last_y())};
         };
         Frontier::walk(extent, linked ? capacity : extent, text.length, project,
-                       [&](Cut rows, Length, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
+                       [&](Cut rows, Length n, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
             Stripe wave;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, count, patterns, used, rows.first);
             const Fragment part{table, text.length, {text.data}, place(rows, lane)};
             const bool more = linked && rows.remaining > capacity;
+            const Length x = rows.first + n, y = path.probe(x);
+            Length suffix = 0;
             if constexpr (!linked) wave.sweep(part, acc);
             else {
                 // Extend a truncated incoming edge by +1. The left edge is
                 // already +1; the total below extends the right edge to text.length.
-                const Seam seam{buffer + live.first, previous - live.first, more};
+                const Seam seam{buffer + live.first, previous - live.first, more, y - live.first, suffix};
                 wave.sweep(part.section(live.first, live.size()), acc, seam);
             }
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[i];
                 const long delta = wave.score(p, i, 0, part.binding);
-                const int total = warp_sum(acc, static_cast<int>(delta));
+                const Length next = carried + delta;
+                // Lane zero alone contributes the gain after the probe. Fold
+                // it into the same sum, but never into the next panel's base.
+                const Length bound = text.length + warp_sum(acc, next + suffix);
                 if (more) {
-                    prefix += total;
-                    // Recover the gain at the probe by backing up from the
-                    // right edge. The seam already holds the differences.
-                    const Length x = rows.first + capacity, y = path.probe(x);
-                    const Size gain = Size{x} + text.length - prefix;
-                    path.tighten(x, y, gain - Seam::gain(acc, buffer, y, live.end));
-                } else if (!lane) result.put(text, p, prefix + total);
+                    carried = next;
+                    path.tighten(x, y, Size{x} + text.length - bound);
+                } else if (!lane) result.put(text, p, bound);
             }
         });
     }
