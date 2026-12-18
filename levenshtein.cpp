@@ -91,6 +91,12 @@ struct Frontier {
 struct Corridor {
     Length along, shortest, longest, cap;
 
+    // Completing a path through (x,y) costs at most its prefix distance
+    // plus the longer remaining suffix. Use the least gain across owners.
+    ALPAKA_FN_HOST_ACC void tighten(Length x, Length y, Size gain) {
+        cap = std::min<Size>(cap, std::max(Size{longest} + x, Size{along} + y) - gain);
+    }
+
     ALPAKA_FN_HOST_ACC Length last_x(Length gain = 0) const {
         return (Size{along} + cap - shortest + gain) / 2;
     }
@@ -319,11 +325,11 @@ struct Column {
     }
 };
 
-/// Sum one value per lane. Only lane zero uses the result.
+/// Each stage needs the same score to choose the next panel's interval.
 template<class T>
 ALPAKA_FN_ACC ALPAKA_FN_INLINE T warp_sum(Acc auto const& acc, T value) {
     for (Index step = lanes_of<ALPAKA_TYPEOF(acc)> / 2; step; step /= 2)
-        value += warp::shflDown(acc, whole, value, step);
+        value += warp::shflXor(acc, whole, value, step);
     return value;
 }
 
@@ -672,11 +678,14 @@ struct Stripe {
         // A single distributed owner can stop at its last occupied stage.
         const Length extent = local ? capacity : patterns[0].length;
         long prefix = text.length;
-        // Advance down the pattern. With no measured edge, gain <= 2 min(x,y):
-        // only text columns from x - last_x(0) through x + last_y(0) can matter.
+        // The previous right edge gives a path to (x, text.length), even
+        // when clipped. Deleting the remaining rows completes that path.
+        // This bound cannot grow: a row increases the score by at most one.
         auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
             if (extent <= capacity) return {0, text.length};
-            const Corridor path{extent, text.length, text.length, text.length};
+            Corridor path{extent, text.length, text.length, text.length};
+            path.tighten(x, text.length, Size{x} + text.length - prefix);
+            // Inside the panel use gain <= 2 min(x,y) to bound the text span.
             const Length end = x + n;
             return {x - std::min(x, path.last_x()), end + std::min(text.length - end, path.last_y())};
         };
@@ -898,12 +907,10 @@ struct Tile {
             // On narrow packs, probe the block boundary nearest the diagonal
             // of the remaining suffixes; do not probe past any pattern.
             const Size probe = Dual ? 0 : std::min(shortest, std::max(n, shortest) - n + j + bits / 2) / bits;
-            // Completing through (j,row) costs at most max(m+j,n+row) - gain.
             for (Size h = 1; h <= end; ++h) {
                 for (Size i = 0; i < lanes; ++i)
                     edge[i] += bits - state[h - 1].sum(i, ~Bits{});
-                if (h == probe)
-                    path.cap = std::min<Size>(path.cap, std::max(longest + j, n + h * bits) - std::ranges::min(edge));
+                if (h == probe) path.tighten(j, h * bits, std::ranges::min(edge));
                 if (h < height && j > path.last_x(std::ranges::max(edge))) begin = h;
                 // At full height there is no need to scan beyond the
                 // probe and the first boundary that cannot be retired.
