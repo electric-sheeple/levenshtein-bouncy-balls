@@ -361,7 +361,7 @@ export function createSky(box,actions) {
     // Keep every switch at its socket, even when two line up in projection.
     layout=Object.fromEntries(Object.keys(space).map(id=>[id,lens.glass(...position(id,mix))]));
     const compact=height<600;
-    const showNames=width>650 && Math.abs(view.yaw)<.61;
+    const showNames=width>650 && Math.abs(Math.cos(view.yaw))>Math.cos(.61);
     for(const [id,p] of Object.entries(layout)) {
       const el=nodes[id];
       place(el,p);
@@ -399,7 +399,9 @@ export function createSky(box,actions) {
     }
     for(const k of Object.keys(goal)) {
       if(view[k]===goal[k]) continue;
-      const diff=goal[k]-view[k];
+      let diff=goal[k]-view[k];
+      // Reset, Focus and Follow take the short way home after any number of turns.
+      if(k==='yaw') diff-=tau*Math.round(diff/tau);
       if(reduce.matches || Math.abs(diff)<.001) view[k]=goal[k];
       else {view[k]+=diff*(1-Math.exp(-dt*travel)); moving=true}
       baseDirty=true;
@@ -488,7 +490,7 @@ export function createSky(box,actions) {
     if(drag.pan) pan(from.panX+dx/width,from.panY+dy/height);
     else {
       // Drag the near side with the pointer. Pivot and lens stay fixed.
-      goal.yaw=clamp(from.yaw-dx*.005,-1.23,1.23);
+      goal.yaw=from.yaw-dx*.005;
       goal.pitch=clamp(from.pitch+dy*.004,.26,.68);
     }
     // Ease automatic moves only; manual drags should not coast on release.
