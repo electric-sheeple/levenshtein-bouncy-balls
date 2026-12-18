@@ -99,7 +99,7 @@ const {project} = perspective({yaw: 0, pitch: 0, distance: 10}, chipCorners, vie
 const span = z => project(2, 0, z).x - project(-2, 0, z).x;
 assert.ok(Math.abs(span(2) / span(-2) - 1.5) < 1e-10);
 for (const yaw of [-1.23, 0, 0.26, 1.23]) {
-  const camera = perspective({yaw, pitch: 0.515, distance: 10.65}, chipCorners, viewport);
+  const camera = perspective({yaw, pitch: 0.515, distance: 23}, chipCorners, viewport);
   for (const p of chipCorners) {
     const {x, y} = camera.project(...p);
     assert.ok(x >= -1e-9 && x <= viewport.w + 1e-9 && y >= -1e-9 && y <= viewport.h + 1e-9);

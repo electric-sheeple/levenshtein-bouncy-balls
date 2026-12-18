@@ -9,7 +9,7 @@ import {labels} from './model.js';
 export const colors = {P:'#46f3cf', J:'#62bcff', L:'#be98ff', U:'#ffb15e', R:'#ff7ba0'};
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const tau = Math.PI * 2;
-const home = {distance:10.65, yaw:.26, pitch:.515, x:0, y:4.75, z:0, zoom:1, panX:0, panY:0};
+const home = {distance:23, yaw:.26, pitch:.515, x:0, y:4.75, z:0, zoom:1, panX:0, panY:0};
 // Raise the decision planes behind the chip so its far edge stays visible.
 const deck=(x,y,z)=>[x*.89-.42,y+.75,z-1.28];
 const space = {}, ordered = {};
@@ -44,7 +44,7 @@ for(const x of [-6.22,6.22]) for(const z of [-1.42,1.42])
 function camera(view,w,h) {
   // Reserve the top of the frame for the words, including during playback.
   const lens=perspective(view,bounds,{
-    cx:w*(.5+view.panX),cy:h*(.56+view.panY),w:w*.95,h:h*.82,aimY:home.y
+    cx:w*(.5+view.panX),cy:h*(.56+view.panY),w:w*.90,h:h*.80,aimY:home.y
   });
   return {...lens,glass:(x,y,z)=>lens.project(...deck(x,y,z))};
 }
