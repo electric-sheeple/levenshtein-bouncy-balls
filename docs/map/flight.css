@@ -35,6 +35,7 @@
   font:650 .75rem var(--mono);color:#8399b9; border-radius:50%;
 }
 .orb span {
+  scale:var(--depth,1);
   position:relative; width:30px; height:30px; border-radius:50%; display:grid; place-items:center;pointer-events:none;
   border:1px dashed #647d9f; background:#101d35; transition:box-shadow .3s;
 }
@@ -44,7 +45,7 @@
   background:radial-gradient(circle at 34% 18%,#fcffff 0, var(--tone) 28%, color-mix(in srgb,var(--tone) 76%, #042448) 68%, #12224d 100%);
   box-shadow:inset 0 -3px 4px #10276345,0 0 7px color-mix(in srgb,var(--tone) 55%,transparent),0 0 25px color-mix(in srgb,var(--tone) 25%,transparent);
 }
-.orb small { display:none; position:absolute; top:calc(100% - 2px); white-space:nowrap; line-height:1.12; color:#e4edfc;
+.orb small { display:none; position:absolute; top:calc(100% - 2px + max(0px, (var(--depth,1) - 1)*20px)); white-space:nowrap; line-height:1.12; color:#e4edfc;
   background:#081225cf;border-radius:4px;padding:.1rem .24rem;font:540 .72rem/1.12 Inter,sans-serif;pointer-events:none }
 .orb.live.named small, .orb[aria-pressed=true] small { display:block }
 .orb:hover, .orb:focus-visible, .orb[aria-pressed=true] { z-index:4 }

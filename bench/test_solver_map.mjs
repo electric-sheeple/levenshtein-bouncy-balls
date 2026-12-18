@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {examples, getPath, labels, rankedPaths, shapes, sourceSections, targets} from '../docs/map/model.js';
 import {traffic} from '../docs/map/traffic.js';
 import {parts} from '../docs/map/diagram.js';
+import {chipCorners, perspective} from '../docs/map/camera.js';
 import {framePanel, lesson, strip} from '../docs/map/trace.js';
 
 // Scalar Wagner–Fischer, including every prefix. No bit masks or clipping.
@@ -91,4 +92,17 @@ for (const target of Object.values(targets)) {
 }
 assert.equal(paths, 72);
 assert.deepEqual(kinds, new Set(Object.keys(shapes)));
+
+// Equal segments at different depths must converge, not stay parallel.
+const viewport = {w: 600, h: 320, cx: 300, cy: 160};
+const {project} = perspective({yaw: 0, pitch: 0, distance: 10}, chipCorners, viewport);
+const span = z => project(2, 0, z).x - project(-2, 0, z).x;
+assert.ok(Math.abs(span(2) / span(-2) - 1.5) < 1e-10);
+for (const yaw of [-1.23, 0, 0.26, 1.23]) {
+  const camera = perspective({yaw, pitch: 0.515, distance: 10.65}, chipCorners, viewport);
+  for (const p of chipCorners) {
+    const {x, y} = camera.project(...p);
+    assert.ok(x >= -1e-9 && x <= viewport.w + 1e-9 && y >= -1e-9 && y <= viewport.h + 1e-9);
+  }
+}
 console.log(`Verified ${paths} paths and ${frames} trace frames across ${kinds.size} scan shapes.`);

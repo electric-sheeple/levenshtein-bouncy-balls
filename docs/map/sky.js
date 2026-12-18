@@ -1,6 +1,7 @@
 // The stage and the board share a perspective camera. Canvas draws the wiring;
 // the projected controls are real buttons for touch, focus and keyboard input.
 import {drawBoard} from './board.js';
+import {perspective,chipCorners} from './camera.js';
 import {ends,ink} from './traffic.js';
 import {partName} from './diagram.js';
 import {labels} from './model.js';
@@ -8,16 +9,18 @@ import {labels} from './model.js';
 export const colors = {P:'#46f3cf', J:'#62bcff', L:'#be98ff', U:'#ffb15e', R:'#ff7ba0'};
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 const tau = Math.PI * 2;
-const home = {yaw:.22, pitch:.40, x:0, y:4.38, z:0, zoom:1, panX:0, panY:0};
+const home = {distance:10.65, yaw:.26, pitch:.515, x:0, y:4.75, z:0, zoom:1, panX:0, panY:0};
+// Raise the decision planes behind the chip so its far edge stays visible.
+const deck=(x,y,z)=>[x*.89-.42,y+.75,z-1.28];
 const space = {}, ordered = {};
 const levelY=i=>7.48-i*1.235;
 // Stable sockets: inactive switches remain available to change the example.
 const banks=[
-  [{P1:-1.35},{P2:2.45}],
-  [{J1:-2.95,J3:2.35},{J2:.4}],
-  [{L1:-2.15,L3:1.55},{L2:-.55,L4:4.7}],
-  [{U1:-3.45,U3:.7,U5:3.25},{U2:-1.4,U4:4.5}],
-  [{R1:-3.25},{R2:1.75}]
+  [{P1:-1.88},{P2:3.15}],
+  [{J1:-3.25,J3:1.86},{J2:-.1}],
+  [{L1:-1.98,L3:3.13},{L2:.97,L4:4.92}],
+  [{U1:-3.33,U3:1.72,U5:4.04},{U2:-.51,U4:4.72}],
+  [{},{R1:-2.97,R2:2.05}]
 ];
 const layers=banks.map(rows=>rows.flatMap(row=>Object.keys(row)));
 banks.forEach((rows,i)=>rows.forEach((row,front)=>{
@@ -26,7 +29,7 @@ banks.forEach((rows,i)=>rows.forEach((row,front)=>{
 layers.forEach((row,i) => row.forEach((id,j) => {
   const t = 2*j/(row.length-1)-1;
   const x = t * [2.8,4.7,5.25,4.98,1.55][i];
-  const z = .72*Math.sin(t*4.4+i*2.7) - x*.18;
+  const z = 1.26*Math.sin(t*4.4+i*2.7) + x*.04;
   space[id] = [x, 7.57-i*1.22 + .085*Math.cos(j*2.8+i*1.42), z];
 }));
 const blend=(a,b,t)=>a+(b-a)*t;
@@ -34,17 +37,16 @@ function position(id,t) {
   return space[id].map((n,i)=>blend(n,ordered[id][i],t));
 }
 
+const bounds=[...chipCorners];
+for(const x of [-6.22,6.22]) for(const z of [-1.42,1.42])
+  for(const y of [levelY(0)+.16,levelY(4)-.2]) bounds.push(deck(x,y,z));
+
 function camera(view,w,h) {
-  const {yaw,pitch,zoom} = view;
-  const sin = Math.sin(yaw), cos = Math.cos(yaw), up = Math.sin(pitch), forward = Math.cos(pitch);
-  const sx = Math.min(w/14.3,h/8.2)*zoom, sy = Math.min(h/12.3,w/7.6)*zoom;
-  function project(x,y,z) {
-    x -= view.x; y -= view.y; z -= view.z;
-    const r = x*sin+z*cos, depth = r*forward+y*up;
-    const s = 23/Math.max(3,23-depth);
-    return {x:w*(.5+view.panX)+(x*cos-z*sin)*sx*s, y:h*(.45+view.panY)+(r*up-y*forward)*sy*s, s};
-  }
-  return {project,sx,sy};
+  // Reserve the top of the frame for the words, including during playback.
+  const lens=perspective(view,bounds,{
+    cx:w*(.5+view.panX),cy:h*(.56+view.panY),w:w*.95,h:h*.82,aimY:home.y
+  });
+  return {...lens,glass:(x,y,z)=>lens.project(...deck(x,y,z))};
 }
 
 function line(ctx,a,b,color,width) {
@@ -175,7 +177,7 @@ function hardwarePath(e,point,pin,sx,i,bow=0) {
     {x:d.x-dx*.09-bend+bow*sx,y:d.y-dy*.45},d];
 }
 
-function wires(ctx,points,model,origin,time,{project,sx,sy},mix,anchors,hit,focus,bends) {
+function wires(ctx,points,model,origin,time,{project,glass,sx,sy},mix,anchors,hit,focus,bends) {
   hit.length=0;
   const current=model.preview;
   const f=model.beat;
@@ -195,7 +197,7 @@ function wires(ctx,points,model,origin,time,{project,sx,sy},mix,anchors,hit,focu
       // Draw the bypass outside the stack, away from unused sockets.
       if(mix) {
         const x=6.23;
-        const upper=project(x,levelY(2)-.5,0), lower=project(x,levelY(4)+.48,0);
+        const upper=glass(x,levelY(2)-.5,0), lower=glass(x,levelY(4)+.48,0);
         segment([a,{x:a.x+sx,y:a.y+sy*.57},{x:upper.x,y:upper.y-sy*.67},upper],mix);
         segment([upper,upper,lower,lower],mix,.33);
         segment([lower,{x:lower.x,y:lower.y+sy*.65},{x:d.x+sx,y:d.y},d],mix,.66);
@@ -240,6 +242,20 @@ function positions(project,radius,mix) {
     a.x+=dx*push; b.x-=dx*push; a.y+=dy*push; b.y-=dy*push;
   }
   return points;
+}
+
+// Perspective can squeeze two labels on the far edge of a chip together.
+// Move just the labels along their smaller overlap, not the hardware or wires.
+function separatePins(pins) {
+  for(let k=0;k<4;k++) for(let i=1;i<pins.length;i++) for(let j=0;j<i;j++) {
+    const a=pins[i],b=pins[j];
+    const dx=(a.w+b.w)/2+3-Math.abs(a.x-b.x);
+    const dy=(a.h+b.h)/2+3-Math.abs(a.y-b.y);
+    if(dx<=0||dy<=0) continue;
+    const axis=dx<dy?'x':'y';
+    const shift=Math.min(dx,dy)*(a[axis]<b[axis]?-.5:.5);
+    a[axis]+=shift;b[axis]-=shift;
+  }
 }
 
 export function createSky(box,actions) {
@@ -337,6 +353,7 @@ export function createSky(box,actions) {
     regions.length=0;
     anchors=drawBoard(bg,project,{...model.target,active:model.parts,hover:model.hover,scale:sx,regions});
     for(const id of Object.keys(chips)) chips[id].hidden=!(id in anchors);
+    const pins=[];
     for(const [id,p] of Object.entries(anchors)) {
       const el=chips[id] ||= button('chip-pin',id,'chip');
       const hot=model.parts.has(id);
@@ -347,26 +364,24 @@ export function createSky(box,actions) {
       el.setAttribute('aria-pressed',String(model.hover===id));
       el.textContent=partName(id,model.target.gpu);
       el.setAttribute('aria-label','Inspect '+el.textContent);
-      const screen=project(...p);
-      // On the two cards the host straddles both rows. Keep its long label
-      // between its neighbors even when the camera swings past the bracket.
-      if(id==='host' && model.target.device!=='gb10-gpu') {
-        const [back,front]=model.target.device==='ada'?['scheduler','cache']:['registers','lanes'];
-        const lo=project(...anchors[back]).y, hi=project(...anchors[front]).y;
-        const gap=Math.min((hi-lo)/2,el.offsetHeight+2);
-        screen.y=clamp(screen.y,lo+gap,hi-gap);
-      }
-      place(el,{x:screen.x,y:screen.y+Math.min(14,sy*.23)});
+      pins.push({el,...project(...p)});
     }
-    planes(bg,project,model,labelsByLevel,mix,place,regions,width);
+    for(const pin of pins) {
+      pin.w=pin.el.offsetWidth;pin.h=pin.el.offsetHeight;
+      pin.y+=Math.min(14,sy*.23);
+    }
+    separatePins(pins);
+    for(const pin of pins) place(pin.el,pin);
+    planes(bg,lens.glass,model,labelsByLevel,mix,place,regions,width);
     const radius=clamp(Math.min(sx,sy)*1.12,width<=620?35:48,61);
-    layout=positions(project,blend(radius,width<=620?29:40,mix),mix);
+    layout=positions(lens.glass,blend(radius,width<=620?32:44,mix),mix);
     const compact=mix>.5 && height<600;
     box.classList.toggle('compact-planes',compact);
     const showNames=width>650 && (compact || height>510) && Math.abs(view.yaw)<.61;
     for(const [id,p] of Object.entries(layout)) {
       const el=nodes[id];
       place(el,p);
+      el.style.setProperty('--depth',clamp(p.s,.82,1.32));
       // Suppress a secondary label rather than painting over another switch.
       const gap=compact?43:56;
       const clear=!Object.values(layout).some(q =>
@@ -552,12 +567,12 @@ export function createSky(box,actions) {
       // Gentle swings around the whole scene. Only explicit Focus zooms in.
       const stage='PJLUR'.indexOf(id[0]);
       travel=1.65;
-      goal={...home,yaw:[-.16,-.075,.045,.18,.23][stage],pitch:.35+.022*stage};
+      goal={...home,yaw:[-.24,-.14,.055,.23,.32][stage],pitch:.44+.015*stage};
       schedule();
     },
     focus(id) {
       travel=7;
-      const [x,y,z]=space[id]?position(id,flat):anchors[id];
+      const [x,y,z]=space[id]?deck(...position(id,flat)):anchors[id];
       const step='PJLUR'.indexOf(id[0]);
       const near=step<0;
       goal={...home,x:x*.73,y:near?1.05:y*.72+1.12,z:z*.6,

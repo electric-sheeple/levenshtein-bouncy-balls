@@ -1,6 +1,7 @@
 import {icon} from './icons.js';
 import {examples,findPath,getPath,labels,machines,modes,rankedPaths,shapes,targets} from './model.js';
 import {drawBoard} from './board.js';
+import {perspective,chipCorners} from './camera.js';
 import {partName} from './diagram.js';
 
 // The schematic compresses detail decisions into their enclosing operations.
@@ -147,8 +148,8 @@ export function cutaway(box,target,hot,selected,inspect) {
     if(!w||!h) return;
     const dpr=Math.min(devicePixelRatio,2);
     canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
-    const scale=Math.min(w/14,h/6.2);
-    const project=(x,y,z)=>({x:w*.5+scale*(x*.966-z*.259),y:h*.51+scale*((z*.966+x*.259)*.66-.82*y),s:1});
+    const {project,sx:scale}=perspective({yaw:.25,pitch:.6,distance:11.5},chipCorners,
+      {cx:w*.5,cy:h*.5,w:Math.min(w*.95,h*2.55),h:h*.94});
     regions=[];
     drawBoard(ctx,project,{...target,active:new Set(hot),hover:selected,scale,regions});
   }

@@ -117,7 +117,7 @@ export function drawBoard(ctx, project, {gpu, count, device, active, hover, scal
     path(points.map(([x,z]) => plane(x,z,y)),null,color,width);
   }
   function glow(x,z,y,r,color) {
-    const center = plane(x,z,y), radius = Math.max(1,r*scale);
+    const center = plane(x,z,y), radius = Math.max(1,r*scale*center.s);
     const g = ctx.createRadialGradient(center.x,center.y,0,center.x,center.y,radius);
     g.addColorStop(0,color);
     g.addColorStop(1,'#23bcff00');
