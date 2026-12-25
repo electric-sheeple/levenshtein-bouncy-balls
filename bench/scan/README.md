@@ -1,0 +1,57 @@
+# A scan is not a benchmark
+
+Expand each scan in [retest.tsv](../../results/single-source/retest.tsv) separately.
+The original eight scans give 96 requests per input but 87 configurations:
+31 OpenMP, 48 CUDA, 8 hybrid. A request preserves the preset and reason (scan);
+a configuration expands overrides and defaults. Neither is a binary or a timing.
+See the [decisions](../../results/single-source/f/decisions.tsv).
+
+```sh
+python3 bench/scan/manifest.py build/preview --workers 16 --input standard n256
+python3 bench/scan/history.py
+python3 -m unittest discover -s bench/scan
+```
+
+The planner reads this project's literal CMake tables, not general CMake.
+It accepts E9/E10 list labels or actual files. Compile-time auto/zero policies
+remain policies; machine width and workload can resolve them differently.
+`inactive_axes` is a conservative prediction for the supplied words, **not**
+a trace or a reason to deduplicate. Example: pairing cannot execute on long9
+but can change the compiled wave. Invalid and unsupported requests have zero
+processes. Dry-run rows stay unmeasured; observations live in separate tables.
+
+## Small checked run
+
+Use the [pinned dependencies](../../docs/reproduce.md#fetch-the-sources),
+Linux and Python 3.10+. Replace the core and toolchain below as appropriate.
+Use a fresh output directory per build and a separate manifest for sparse
+input/configuration sets. Hybrid is plan-only: its entries share a wrapper
+and cannot be linked as independent variants by this runner.
+
+```sh
+s=bench/scan
+python3 $s/manifest.py build/plan --scans $s/pilot.tsv --input standard --processes 2
+CC=clang-22 CXX=clang++-22 python3 $s/run.py build build/plan build/cpu --backend serial
+python3 $s/run.py measure build/plan build/cpu --backend serial --system GB10 --cpus 18 \
+  --input third_party/languages/levenshtein/levenshtein-words.txt
+python3 $s/load.py build/plan build/cpu --sqlite build/pilot.sqlite
+python3 $s/load.py build/plan build/cpu --postgres | psql -X -d DB
+```
+
+* Use `omp` and an ordered comma-separated core list for a team. The driver
+  checks allowed CPUs and team size, not actual placement of every worker.
+  For `cuda` set CUDACXX and CUDAHOSTCXX, select a single `--sm` at build,
+  and pin the host to one core. Pass multiple result directories to the
+  loader to combine builds. It renumbers local series IDs without pooling.
+* Each batch compares at most seven other configurations with the unmodified
+  default and its identical control. The runner prepends validated settings
+  to private copies of the same solver. The ordinary driver still checks every
+  result. `LEV_RAW_TRIALS` additionally prints the 51 times **before** sorting.
+  OpenMP isolates entries in child processes. Serial/CUDA interleave them.
+* Keep all TSVs. Input SHA refers to the source file; transform `letters`
+  regenerates the same lengths with seed 61. The [SQL views](schema.sql)
+  keep each process, executable, list and transform separate. `effects.change_pct`
+  is elapsed time relative to that batch's default, negative faster. Compare
+  with `duplicate_pct` and inspect `status` before ranking. Noisy includes
+  throttled or unknown quotas. A failed comparison is not a time of zero.
+  Only use `--timing reserved` in a confirmed quiet window.

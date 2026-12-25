@@ -1,5 +1,7 @@
 # Single-source comparison
 
+[Plan, run and import scans](../../bench/scan/) with the ordinary checked driver.
+
 [Pending retests](retest.tsv) are **not timings**. Within each `scan`, take
 the Cartesian product of the comma-separated values, passing each
 `-Dsetting=value` to a fresh [tuning build](../../experiments/README.md#single-source-tuning).

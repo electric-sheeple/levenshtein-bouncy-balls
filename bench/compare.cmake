@@ -11,11 +11,13 @@ add_library(oracle STATIC "${LEV_REFERENCE}/levenshtein.c")
 # The original-rules entry exports both names too. Keep the oracle independent.
 target_compile_definitions(oracle PUBLIC levenshtein_distance=reference_distance PRIVATE distances=c_distances)
 target_compile_options(oracle PRIVATE $<$<C_COMPILER_ID:Clang>:-Wno-header-guard>)
+option(LEV_RAW_TRIALS "Print individual trial times before each comparison median" OFF)
 add_executable(compare bench/compare.cpp)
 target_include_directories(compare PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(compare SYSTEM PRIVATE "${LEV_REFERENCE}")
 target_compile_features(compare PRIVATE cxx_std_23)
 target_compile_definitions(compare PRIVATE LEV_EXPERIMENTS
+    $<$<BOOL:${LEV_RAW_TRIALS}>:LEV_RAW_TRIALS>
     LEV_TOOLCHAIN="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}, ${LEV_BACKEND}")
 target_link_libraries(compare PRIVATE oracle)
 if(LEV_BACKEND STREQUAL "omp")

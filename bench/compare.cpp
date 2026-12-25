@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -189,6 +190,13 @@ void trials(Input& input, std::string_view label, int run, std::span<Candidate> 
         }
     }
     for (auto& entry : candidates) {
+#ifdef LEV_RAW_TRIALS
+        const auto precision = std::cout.precision(std::numeric_limits<double>::max_digits10);
+        std::cout << "# trials\t" << label << '\t' << run << '\t' << entry.name;
+        for (double us : entry.times) std::cout << '\t' << us;
+        std::cout << '\n';
+        std::cout.precision(precision);
+#endif
         std::ranges::sort(entry.times);
         std::cout << label << '\t' << run << '\t' << entry.name << '\t'
                   << entry.times[entry.times.size() / 2] << '\n';

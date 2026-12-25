@@ -1,0 +1,5 @@
+scan	backend	setting	values
+capacity	serial	LEV_CPU_PACKS	0,1
+capacity	omp	LEV_CPU_PACKS	0,1
+lag	cuda	LEV_GPU_DELAY	1,2
+lag	cuda	LEV_GPU_PADDING	wide
