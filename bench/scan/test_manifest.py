@@ -16,12 +16,21 @@ class Retests(unittest.TestCase):
     def test_existing_scans(self):
         configs, requests = plan(ROOT, [self.standard], workers=16, processes=2)
         self.assertEqual(len(requests), 96)
-        self.assertEqual(Counter(r['backend'] for r in configs), {'omp': 31, 'cuda': 48, 'hybrid': 8})
-        self.assertEqual({r['config_id'] for r in configs}, {r['config_id'] for r in requests})
+        ids = {r['config_id'] for r in requests}
+        self.assertEqual(Counter(r['backend'] for r in configs if r['config_id'] in ids),
+                         {'omp': 31, 'cuda': 48, 'hybrid': 8})
+        self.assertEqual({r['config_id'] for r in configs}, ids | {r['baseline_id'] for r in requests})
         for row in requests:
             self.assertEqual(row['legality'], 'legal')
             self.assertTrue(row['baseline_id'])
             self.assertEqual((row['processes'], row['runs'], row['trials']), (2, 3, 51))
+
+    def test_baseline_outside_scan(self):
+        configs, requests = plan(ROOT, [self.standard], path=Path(__file__).with_name('pilot.tsv'))
+        extra = {r['baseline_id'] for r in requests} - {r['config_id'] for r in requests}
+        default, = (r for r in configs if r['config_id'] in extra)
+        self.assertEqual(default['backend'], 'cuda')
+        self.assertEqual(default['LEV_GPU_PADDING'], 'full')
 
     def test_presets_are_not_axes(self):
         direct = resolve(self.spec, 'cuda', {PROFILE: 'e10'})

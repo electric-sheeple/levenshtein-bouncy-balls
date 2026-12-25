@@ -19,6 +19,17 @@ def rows(path):
         yield from csv.DictReader(f, delimiter='\t')
 
 
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def snapshot(plan, result):
+    """Bind local series numbers to one plan and the exact three result files."""
+    groups = [(plan, ('inputs', 'configs', 'requests')), (result, ('builds', 'series', 'samples'))]
+    return ''.join(f'{digest(folder / (name + ".tsv"))}  {name}.tsv\n'
+                   for folder, tables in groups for name in tables)
+
+
 def cmake(root):
     """Read this project's literal defaults and positional profile table, not general CMake."""
     source = (root / 'CMakeLists.txt').read_text() + '\n' + (root / 'experiments/hybrid/build.cmake').read_text()
@@ -98,6 +109,8 @@ def workload(root, name):
         if len(words) < 2 or any(not w or b'\0' in w for w in words):
             raise ValueError(f'Expected at least two nonempty words without NUL: {name}')
         return dict(input=path.stem, sha256=sha256(data).hexdigest(), words=len(words),
+                    pairs=len(words) * (len(words) - 1) // 2, min_bytes=min(map(len, words)),
+                    max_bytes=max(map(len, words)),
                     over64=sum(len(w) > 64 for w in words), total_bytes=sum(map(len, words)),
                     runs=sum(len(set(w)) == 1 for w in words),
                     uniform_short=sum(len(w) <= 64 and len(set(w)) == 1 for w in words))
@@ -151,8 +164,16 @@ def plan(root, cases, workers=None, processes=1, path=None):
     if len({c['input'] for c in cases}) != len(cases):
         raise ValueError('Input names must be distinct')
     spec = cmake(root)
-    source = sha256((root / 'levenshtein.cpp').read_bytes()).hexdigest()
+    source = digest(root / 'levenshtein.cpp')
     configs, requests = {}, []
+
+    def register(backend, settings):
+        key = identity(backend, settings)
+        config = {'backend': backend, **settings}
+        if configs.setdefault(key, config) != config:
+            raise RuntimeError('config id collision')
+        return key
+
     for scan, backend, flags in scans(path or root / RESULTS / 'retest.tsv'):
         team = 1 if backend == 'serial' else None if backend == 'cuda' else workers
         row = dict(scan=scan, backend=backend, requested=json.dumps(flags, sort_keys=True, separators=(',', ':')),
@@ -165,11 +186,8 @@ def plan(root, cases, workers=None, processes=1, path=None):
             row.update(legality='invalid' if isinstance(err, ValueError) else 'unsupported',
                        reason=str(err), processes=0)
         else:
-            row['baseline_id'] = identity(backend, resolve(spec, backend, {}))
-            key = row['config_id'] = identity(backend, settings)
-            config = {'backend': backend, **settings}
-            if configs.setdefault(key, config) != config:
-                raise RuntimeError('config id collision')
+            row['baseline_id'] = register(backend, resolve(spec, backend, {}))
+            row['config_id'] = register(backend, settings)
         for case in cases:
             if row['legality'] == 'legal':
                 row['route'], row['inactive_axes'] = context(backend, settings, case, team)
@@ -205,5 +223,6 @@ if __name__ == '__main__':
     write(args.out / 'inputs.tsv', cases)
     write(args.out / 'configs.tsv', configs)
     write(args.out / 'requests.tsv', requests)
-    print(f'{len(requests)} requests, {len(configs)} configurations, '
+    requested = {r['config_id'] for r in requests if r['config_id']}
+    print(f'{len(requests)} requests, {len(requested)} configurations + {len(configs)-len(requested)} extra baselines, '
           f'{sum(r["legality"] != "legal" for r in requests)} invalid/unsupported')

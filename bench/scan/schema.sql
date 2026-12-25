@@ -1,5 +1,14 @@
 -- Configuration IDs identify requested settings, not binaries. Observations
 -- reference a specific build. A scope, process or input change breaks a pair.
+-- Source list, not the driver's random-letters transform. Legacy studies
+-- supply different subsets of the optional columns.
+CREATE TABLE inputs (
+    input text NOT NULL UNIQUE, sha256 text NOT NULL, words integer NOT NULL CHECK (words >= 2),
+    over64 integer NOT NULL CHECK (over64 BETWEEN 0 AND words),
+    total_bytes bigint, runs integer, uniform_short integer, pairs integer,
+    min_bytes integer, max_bytes integer, equal_stride32 integer, score_sum bigint,
+    PRIMARY KEY (input, sha256)
+);
 CREATE TABLE configs (
     config_id text PRIMARY KEY, backend text NOT NULL,
     lev_cpu_packs integer, lev_cpu_texts text, lev_cpu_sort_short text, lev_cpu_trim text,
@@ -10,14 +19,15 @@ CREATE TABLE configs (
 CREATE TABLE requests (
     request_id integer PRIMARY KEY, input text NOT NULL, input_sha256 text NOT NULL,
     scan text NOT NULL, backend text NOT NULL, requested text NOT NULL, workers integer,
-    source_sha256 text NOT NULL, baseline_id text, config_id text REFERENCES configs,
+    source_sha256 text NOT NULL, baseline_id text REFERENCES configs, config_id text REFERENCES configs,
     legality text NOT NULL, reason text, route text, inactive_axes text,
     processes integer NOT NULL, runs integer NOT NULL, trials integer NOT NULL,
-    scope text NOT NULL, observation text NOT NULL
+    scope text NOT NULL, observation text NOT NULL,
+    FOREIGN KEY (input,input_sha256) REFERENCES inputs
 );
 CREATE TABLE builds (
     backend text NOT NULL, batch integer NOT NULL, executable_sha256 text NOT NULL,
-    source_sha256 text NOT NULL, config_id text NOT NULL, arch text NOT NULL,
+    source_sha256 text NOT NULL, config_id text NOT NULL REFERENCES configs, arch text NOT NULL,
     toolchain text NOT NULL, region text NOT NULL, code_bytes integer NOT NULL,
     code_sha256 text NOT NULL,
     PRIMARY KEY (backend, batch, executable_sha256, config_id)

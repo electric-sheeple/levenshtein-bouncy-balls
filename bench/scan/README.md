@@ -2,7 +2,8 @@
 
 Expand each scan in [retest.tsv](../../results/single-source/retest.tsv) separately.
 The original eight scans give 96 requests per input but 87 configurations:
-31 OpenMP, 48 CUDA, 8 hybrid. A request preserves the preset and reason (scan);
+31 OpenMP, 48 CUDA, 8 hybrid. The catalog also includes any baseline outside
+the requested set (here the unsplit hybrid). A request preserves the preset and reason (scan);
 a configuration expands overrides and defaults. Neither is a binary or a timing.
 See the [decisions](../../results/single-source/f/decisions.tsv).
 
@@ -43,12 +44,20 @@ python3 $s/load.py build/plan build/cpu --postgres | psql -X -d DB
   For `cuda` set CUDACXX and CUDAHOSTCXX, select a single `--sm` at build,
   and pin the host to one core. Pass multiple result directories to the
   loader to combine builds. It renumbers local series IDs without pooling.
+  To compare one worker and a team on the exact same binary, leave
+  `--workers` unset in the plan. Pass `--built build/omp` to both measure
+  commands with distinct new output directories and different `--cpus`.
 * Each batch compares at most seven other configurations with the unmodified
   default and its identical control. The runner prepends validated settings
   to private copies of the same solver. The ordinary driver still checks every
   result. `LEV_RAW_TRIALS` additionally prints the 51 times **before** sorting.
   OpenMP isolates entries in child processes. Serial/CUDA interleave them.
-* Keep all TSVs. Input SHA refers to the source file; transform `letters`
+* Keep all TSVs **and** each output's `receipt.sha256`. It binds the six
+  files (three plan, three result) to prevent accidental swaps between
+  runs with identical local series numbers. The G1 receipts were added
+  retrospectively from the committed TSVs. The loader requires a complete
+  backend per output, not a selection of successful cells.
+* `inputs` describes the source file, not both transforms: `letters`
   regenerates the same lengths with seed 61. The [SQL views](schema.sql)
   keep each process, executable, list and transform separate. `effects.change_pct`
   is elapsed time relative to that batch's default, negative faster. Compare

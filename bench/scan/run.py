@@ -7,16 +7,13 @@ import math
 import os
 import re
 from pathlib import Path
+import shutil
 import statistics
 import subprocess as sp
 
-from manifest import cmake, identity, resolve, rows, write
+from manifest import cmake, digest, identity, resolve, rows, snapshot, write
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def digest(path):
-    return sha256(path.read_bytes()).hexdigest()
 
 
 def batches(manifest, backend):
@@ -150,7 +147,10 @@ def measure(args, compiled):
         raise ValueError('Supply distinct allowed cores, one for serial or CUDA')
     env = dict(os.environ, OMP_NUM_THREADS=str(len(cpus)), OMP_DYNAMIC='false',
                OMP_PROC_BIND='close', OMP_PLACES=','.join('{%d}' % c for c in cpus))
-    if (args.out / 'series.tsv').exists() or (args.out / 'samples.tsv').exists():
+    if args.built:
+        args.out.mkdir(parents=True)
+        shutil.copyfile(args.built / 'builds.tsv', args.out / 'builds.tsv')
+    if any((args.out / name).exists() for name in ('series.tsv', 'samples.tsv', 'receipt.sha256')):
         raise FileExistsError('Refusing to overwrite a measurement')
     series = []
     partial = args.out / 'samples.partial'
@@ -158,7 +158,7 @@ def measure(args, compiled):
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(['series_id', 'round', 'trial', 'us'])
         for batch, (base, configs, cases) in enumerate(compiled, 1):
-            folder = args.out / str(batch)
+            folder = (args.built or args.out) / str(batch)
             exe = folder / 'bin/compare'
             info = json.loads((folder / 'batch.json').read_text())
             mapping = {'final': base, 'final-control': base, **{'v'+k: k for k in configs}}
@@ -188,6 +188,8 @@ def measure(args, compiled):
                     print(f'{args.system} {args.backend} batch {batch} {name} process {rep}: checked, throttles={gap}')
     partial.rename(args.out / 'samples.tsv')
     write(args.out / 'series.tsv', series)
+    with (args.out / 'receipt.sha256').open('x') as out:
+        out.write(snapshot(args.manifest, args.out))
 
 
 def execute(args):
@@ -218,14 +220,17 @@ def main():
     parser.add_argument('--sm', default='native')
     parser.add_argument('-j', '--jobs', type=int, default=2)
     parser.add_argument('--cpus', help='comma-separated core IDs in binding order')
+    parser.add_argument('--built', type=Path, help='reuse binaries from this build; measure into a fresh output')
     parser.add_argument('--input', nargs='+', type=Path)
     parser.add_argument('--system')
     parser.add_argument('--timing', choices=['exploratory', 'reserved'], default='exploratory')
     args = parser.parse_args()
     if args.stage == 'measure' and not (args.input and args.cpus and args.system):
         parser.error('measure needs --input, --cpus and --system')
-    if args.stage == 'build' and args.out.exists():
-        parser.error('use a new build directory')
+    if args.stage == 'build' and args.built:
+        parser.error('--built only applies to measure')
+    if (args.stage == 'build' or args.built) and args.out.exists():
+        parser.error('use a new output directory')
     try:
         execute(args)
     except (ValueError, sp.CalledProcessError) as exc:
