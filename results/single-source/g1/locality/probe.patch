@@ -1,0 +1,90 @@
+--- a/levenshtein.cpp
++++ b/levenshtein.cpp
+@@ -34,0 +35,4 @@
++// CPU locality probe only: launch observes the final packing permutation.
++extern const std::uint16_t* probe_output;
++extern std::uint16_t* probe_rank;
++
+@@ -1284,0 +1289,6 @@
++        // The schedule, slots, masks and original word addresses do not depend on these indices.
++        for (Size i = 0; i < words.size(); ++i) {
++            const auto original = words[i].index;
++            probe_rank[original] = static_cast<std::uint16_t>(i);
++            words[i].index = probe_output[original];
++        }
+--- a/bench/compare.cpp
++++ b/bench/compare.cpp
+@@ -91,0 +92,3 @@
++const std::uint16_t* probe_output;
++std::uint16_t* probe_rank;
++
+@@ -93,0 +97 @@
++enum Order { original, packed, shuffled } output_order;
+@@ -121 +125,4 @@
+-    /// Time one call. Check every distance after the timer stops.
++    List prepared = nullptr;
++    std::vector<std::uint16_t> identity, rank, random, observed;
++    Scores reordered, scattered;
++
+@@ -122,0 +130,42 @@
++        if (prepared != function) {
++            // Capture the solver's actual order, including tie breaks and packing rotations.
++            const Size n = words.size();
++            identity.resize(n);
++            std::iota(identity.begin(), identity.end(), 0);
++            observed = identity;
++            probe_rank = observed.data();
++            probe_output = identity.data();
++            checked(function, expected);
++            rank = observed;
++            if (!std::ranges::is_permutation(rank, identity))
++                throw std::runtime_error("Invalid rank permutation.");
++
++            // Permute the independent C oracle, not the candidate's output.
++            auto permute = [&](const auto& map) {
++                Scores oracle(expected.size(), -1);
++                Size k = 0;
++                for (Size i = 0; i < n; ++i)
++                    for (Size j = i + 1; j < n; ++j) {
++                        const auto [a, b] = std::minmax(map[i], map[j]);
++                        const Size row = expected.size() - (n - a) * (n - a - 1) / 2;
++                        oracle[row + b - a - 1] = expected[k++];
++                    }
++                if (std::ranges::find(oracle, -1) != oracle.end())
++                    throw std::runtime_error("Incomplete oracle permutation.");
++                return oracle;
++            };
++            random = identity;
++            std::shuffle(random.begin(), random.end(), std::mt19937{729});
++            reordered = permute(rank);
++            scattered = permute(random);
++            prepared = function;
++        }
++        probe_rank = observed.data();
++        probe_output = (output_order == packed ? rank : output_order == shuffled ? random : identity).data();
++        auto elapsed = checked(function, output_order == packed ? reordered : output_order == shuffled ? scattered : expected);
++        if (observed != rank) throw std::runtime_error("Packing changed between passes.");
++        return elapsed;
++    }
++
++    /// Time one call. Check every distance after the timer stops.
++    Time checked(List function, const Scores& oracle) {
+@@ -127,2 +176,2 @@
+-        if (!result || !result->distances || !std::cmp_equal(result->count, expected.size())
+-            || !std::ranges::equal(expected, std::span(result->distances, expected.size())))
++        if (!result || !result->distances || !std::cmp_equal(result->count, oracle.size())
++            || !std::ranges::equal(oracle, std::span(result->distances, oracle.size())))
+@@ -142,0 +192 @@
++        output_order = name.ends_with("-rank") ? packed : name.ends_with("-scatter") ? shuffled : original;
+--- a/bench/compare.cmake
++++ b/bench/compare.cmake
+@@ -68,0 +69,9 @@
++    # All modes call exactly the same function in the same binary.
++    string(APPEND entries "    {\"${name}-rank\", ${symbol}, \"${algorithm}\"},\n")
++    if(name STREQUAL "${first}")
++        string(APPEND entries "    {\"${name}-control-rank\", ${symbol}, \"${algorithm}\"},\n")
++    endif()
++    string(APPEND entries "    {\"${name}-scatter\", ${symbol}, \"${algorithm}\"},\n")
++    if(name STREQUAL "${first}")
++        string(APPEND entries "    {\"${name}-control-scatter\", ${symbol}, \"${algorithm}\"},\n")
++    endif()

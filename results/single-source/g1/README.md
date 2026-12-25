@@ -28,7 +28,7 @@ both capacities produced the same jobs. Requested capacity isn't occupancy.
 On GB10 with native capacity and adaptive jobs, sorting 1,024 random words
 cost 4.5% serial and **571%** on ten cores. The [job census](census.tsv)
 shows 151 → 129 jobs and 104,128 → 112,384 pack-bytes. Look beyond the
-operation count: output stores still target the caller's original order.
+operation count: [output stores](locality/) still target the caller's original order.
 
 ## GPU: is the difference from using the path or compiling it?
 
