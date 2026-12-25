@@ -1,0 +1,4 @@
+system	gpu	sm	nvcc	gcc	host_core	timing_class
+ada	RTX_2000E_Ada	89	13.5.79	15.2.0	0	exploratory
+titan	TITAN_RTX	75	13.0.88	15.2.0	0	exploratory
+spark	GB10	121	13.0.48	15.2.0	14	exploratory

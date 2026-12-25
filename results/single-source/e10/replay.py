@@ -14,8 +14,6 @@ parser.add_argument('out', type=Path)
 parser.add_argument('--events', action='store_true', help='measure preparation and repeated launches, not list latency')
 parser.add_argument('--study', choices=['order', 'binding', 'delay', 'solver'], default='order')
 args = parser.parse_args()
-if args.study == 'solver' and args.events:
-    parser.error('The integrated solver was measured without event instrumentation')
 commit = '401d0d6' if args.study == 'solver' else 'f2e94c8'
 out = args.out
 out.mkdir(parents=True)

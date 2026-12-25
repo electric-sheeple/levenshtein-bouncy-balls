@@ -7,13 +7,16 @@ Keep unrelated settings at their defaults. The evidence column points to the
 development measurements that motivated a scan, not coverage of every cell.
 Include the standard list and independent short words, varying worker counts
 on CPU. See [CPU interactions](e8/cross-device.md),
-[GPU traversal](e9/) and [GPU stage delay and padding](e10/) for
+[GPU traversal](e9/), [GPU stage delay and padding](e10/) and
+[GPU mixtures and grid size](e11/) for
 the original observations and SQL import.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with
 these [compiler-quirk contrasts](e10/#compiler-quirk-or-algorithmic-cost);
 don't pool them with the runtime cost of pairing on short words.
+For `gpu-fixed-layout`, vary the long-word count and include grid sizes
+just below and above four times the SM count, not just powers of two.
 
 [How much time does each device-specific optimization save?](frontier/) D3 tests 36 changes
 and combinations against the same source, including inputs where the trade-off reverses.

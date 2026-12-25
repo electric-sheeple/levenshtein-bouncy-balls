@@ -18,3 +18,6 @@ gpu-stage	cuda	LEV_GPU_DELAY	1,2,3,4	e10/series.tsv
 gpu-stage	cuda	LEV_GPU_PADDING	full,active	e10/series.tsv
 gpu-codegen	cuda	LEV_GPU_PROFILE	e8,e9	e10/assembly.tsv
 gpu-codegen	cuda	LEV_GPU_PAIRING	equal_stride,off	e10/contrasts.tsv
+gpu-fixed-layout	cuda	LEV_GPU_PROFILE	e9	e11/series.tsv
+gpu-fixed-layout	cuda	LEV_GPU_PADDING	wide	e11/plans.tsv
+gpu-fixed-layout	cuda	LEV_GPU_DELAY	1,2	e11/grid.tsv

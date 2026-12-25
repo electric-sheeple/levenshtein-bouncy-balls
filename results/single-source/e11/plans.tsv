@@ -1,0 +1,6 @@
+plan	delay	padding	guard_bytes	kernel
+e9	1	full	32	e9
+tight	1	active	32	e9
+wide	1	wide	64	e9
+d2	2	full	64	e10
+e10	2	active	64	e10
