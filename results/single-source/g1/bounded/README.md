@@ -48,7 +48,7 @@ Filter `medians JOIN configs USING (config_id,backend)` by
 root with `inputs/*.txt`, copy jobs.inc and jobs.sh there, and run e.g.
 `OMP_NUM_THREADS=10 bash jobs.sh GB10 build/omp/1` with a Makefile
 batch. It counts every short strip's pairs, including tall texts,
-without executing the jobs. The mixed cap adds five CPU lines to the
+without executing the jobs. The mixed cap adds four CPU lines to the
 [prefix audit](../prefix/), no new kernel or result pass.
 
 The [prototype](prototype/) tested the same decisions with a different
@@ -56,6 +56,6 @@ The [prototype](prototype/) tested the same decisions with a different
 counts but changed the default primary CPU .text on all three systems.
 We retained the old expression outside mixed capped jobs and repeated
 the comparison. [Default fingerprints](defaults.tsv) match preflight
-on all three teams and GPUs. Import the prototype separately: same
+on all nine serial, team and GPU targets. Import the prototype separately: same
 command with `p=results/single-source/g1/bounded/prototype`. Each
 dataset contains 64,260 full calls.

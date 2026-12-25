@@ -37,3 +37,12 @@ separate matched build. This is code generation sensitivity, not a new
 algorithm or a reason to tune delay. Apply the patch to E12 with
 `patch -p0 < member.patch` in a scratch directory. The control file contains
 the E12, duplicate and member columns from a four-entry exploratory run.
+
+**G1 follow-up (602a71c).** [Prefix ranking](../g1/prefix/) shares the
+partition step, and [bounded jobs](../g1/bounded/) extend the CPU split.
+The updated G1 rows above count 465 shared algorithm lines, 97 setup,
+255 CPU, 155 GPU and 3 hybrid-only. The algorithm share excluding setup
+fell from 53.20% to 52.96%. All nine default primary code fingerprints
+still match F. The standalone checker passed on all three systems in
+serial, OpenMP, CUDA and a one-pack OpenMP build with prefix ranking,
+bounded jobs and no diagonal trimming.
