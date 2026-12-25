@@ -43,3 +43,20 @@ Build Release twice (Clang 22, native) with `-DLEV_COMPARE=final
 ```sh
 PYTHONPATH=bench/scan python3 results/single-source/g1/locality/probe.py GB10 18 15,16,17,18,19,5,6,7,8,9
 ```
+
+## Which jobs write nearby addresses?
+
+[Count](lines.tsv) 64-byte chunks containing scores from two or more
+scheduler jobs. With sorting on, 1,024 words and packing-order stores,
+**5.15–5.16%** of chunks cross a job boundary on GB10, versus **>99.99%**
+in caller order. Across the x86 teams the same change is **1.13–1.16%**
+versus **99.71–99.80%**. The ranges cover all eight alignments of the
+first score, including partial end chunks. The two x86 machines have
+identical ownership counts but different timings. Jobs aren't cores;
+this is a property of the schedule, not a count of coherence transfers.
+
+To reproduce, save the **unpatched** solver as `solver.cpp` beside the
+two Makefile builds above. Copy `lines.inc` and `lines.sh` there and run
+`OMP_NUM_THREADS=10 bash lines.sh GB10` (16 for the x86 teams).
+It replays the host scheduler instead of launching workers, checks that
+every slot has exactly one owner, and uses the original words only.
