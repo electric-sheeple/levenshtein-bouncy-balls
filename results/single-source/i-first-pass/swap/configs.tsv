@@ -1,0 +1,7 @@
+"config_id"	"backend"	"ENTRY"	"LEV_CPU_PACKS"	"LEV_CPU_TEXTS"	"LEV_CPU_SORT_SHORT"	"LEV_CPU_TRIM"	"LEV_GPU_ORDER"	"LEV_GPU_PAIRING"	"LEV_GPU_SHORT_UNROLL"	"LEV_GPU_WAVE_UNROLL"	"LEV_GPU_TAIL_UNROLL"	"LEV_GPU_DELAY"	"LEV_GPU_PADDING"	"LEV_HYBRID_MIN_WORDS"
+"4234a8ca63a9c412"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"1"	"full"	""
+"8a0813753878e53b"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"1"	"active"	""
+"a93efd48f92fe7a1"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"1"	"wide"	""
+"ba87d78feb986d2b"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"2"	"wide"	""
+"47aa4b083d042be6"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"2"	"active"	""
+"ed0287e0fa6af55a"	"cuda"	""	""	""	""	""	"reverse"	"off"	"4"	"32"	"4"	"2"	"full"	""

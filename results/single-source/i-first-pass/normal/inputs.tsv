@@ -1,0 +1,3 @@
+input	sha256	words	pairs	min_bytes	max_bytes	over64	total_bytes	runs	uniform_short
+train-short1024-1	8f5590543a20d15ef8e9fa9b917f68befb17595eb2f90661c95b84b7feceb3d8	1024	523776	3	15	0	5961	1	1
+train-short1024-2	68986b5c266741fad07c88e49dd633d150d7121c8b12bc0a7ba16c687e48b544	1024	523776	3	15	0	5949	0	0

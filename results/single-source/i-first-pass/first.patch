@@ -1,0 +1,16 @@
+--- a/bench/compare.cpp
++++ b/bench/compare.cpp
+@@ -232,5 +232,13 @@
+     }
+ #else
++    // Diagnostic only. Exchange two calls in the very first list pass.
++    // Keep clock warmup, trial order and the entire letters pass intact.
++    const bool swap_first = label == "words" && std::getenv("LEV_SWAP_FIRST");
++    if (swap_first && (candidates.size() != 7 || candidates[4].name != "ved0287e0fa6af55a"
++                       || candidates[6].name != "vba87d78feb986d2b"))
++        throw std::runtime_error("Expected the layout batch in its original order");
++    if (swap_first) std::swap(candidates[4], candidates[6]);
+     for (auto& entry : candidates) input.run(entry.select());
++    if (swap_first) std::swap(candidates[4], candidates[6]);
+ #if defined(WITH_BLOCKS) || defined(WARM_UP_DEVICE)
+     // Let GPU clocks settle before timing the device kernels.

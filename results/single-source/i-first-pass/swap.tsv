@@ -1,0 +1,5 @@
+scan	backend	setting	values
+same	cuda	LEV_GPU_DELAY	1
+same	cuda	LEV_GPU_PADDING	full,active,wide
+swap	cuda	LEV_GPU_DELAY	2
+swap	cuda	LEV_GPU_PADDING	wide,active,full
