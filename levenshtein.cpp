@@ -3,7 +3,7 @@
  * Link this file to alpaka::alpaka and call alpaka_finalize on its target.
  * The build selects a single backend: serial CPU, OpenMP team or CUDA device.
  *
- * Split the sorted pair triangle at 64 bytes. A CPU tile takes a row
+ * Split the pair triangle at 64 bytes. A CPU tile takes a row
  * of partners where a warp takes one pair. Short patterns instead share
  * a scan over earlier texts. Longer patterns use cooperating stages.
  * A position may be a value within a SIMD pack or a thread within a warp.
@@ -619,7 +619,10 @@ struct Stripe {
                 for (unsigned i = 0; i < factor; ++i) tick(t + i, true);
             }
         }
-        #pragma unroll factor
+        // The short row and the predicated drain need much less unrolling
+        // than the full groups of a cooperative wave.
+        constexpr unsigned remainder = std::min(factor, 4u);
+        #pragma unroll remainder
         for (; t < length + binding.drain; t += pace.bytes) tick(t, t < length + skew);
     }
 
@@ -747,11 +750,10 @@ struct Stripe {
     }
 
     // Invert the mask lookup for every complete result held by this worker.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Window patterns,
-                                                   Size count, Index step = 1) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Window patterns, Size count) const {
         static_assert(local);
         for (Index t = 0; t < shape.streams; ++t) {
-            const Word& text = batch[t * step];
+            const Word& text = batch[t];
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
                 if (packed && &p <= &text) continue;
@@ -770,8 +772,8 @@ ALPAKA_FN_HOST_ACC void specialize(Size size, auto run) {
 }
 
 // Scheduling and execution agree on which equal-length texts share masks.
-ALPAKA_FN_HOST_ACC Size streams(Words words, Size slots, Size lanes, Size stride = 1) {
-    return slots <= 2 * lanes && words.size() > stride && words[0].length == words[stride].length ? 2 : 1;
+ALPAKA_FN_HOST_ACC Size streams(Words words, Size slots, Size lanes) {
+    return slots <= 2 * lanes && words.size() > 1 && words[0].length == words[1].length ? 2 : 1;
 }
 
 // A row reuses the same masks for every earlier text. SIMD slots may
@@ -785,12 +787,13 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle resu
     const auto row = MatchRows<Wide>::scratch(acc, CVec<Index, 1, Slots>{});
     const auto table = row.filled(acc, patterns.size(), Window{patterns}, used);
     for (Index i = lane; i < texts.size();) {
-        const Size n = streams(texts.subspan(i), Slots, V::width(), stride);
+        // A pack can pair adjacent texts. Warp lanes must advance together to keep stores adjacent.
+        const Size n = stride == 1 ? streams(texts.subspan(i), Slots, V::width()) : 1;
         specialize<1, 2>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
-            Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = 2}> stripe;
-            const Byte* other = N == 2 ? texts[i + stride].data : nullptr;
+            Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = stride == 1 ? 2u : 4u}> stripe;
+            const Byte* other = N == 2 ? texts[i + 1].data : nullptr;
             stripe.sweep(Fragment{table, texts[i].length, {texts[i].data, other}});
-            stripe.finish(result, texts.subspan(i), {patterns}, patterns.size(), stride);
+            stripe.finish(result, texts.subspan(i), {patterns}, patterns.size());
         });
         i += n * stride;
     }
@@ -1156,7 +1159,10 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
     auto& copy = persistent(storage, [&](Size n) { return onHost::alloc<Byte>(queue.getDevice(), n); });
     auto& scores = persistent(count, [&](Size n) { return onHost::allocMapped<long>(queue, n); });
 
-    // Rebase the disposable sorted records in place. Neighboring texts share a warp of padding.
+    // Reverse the short triangle, not the caller's indices. For input-ordered
+    // strips the pattern now fixes the output row; text lanes walk along it.
+    std::ranges::reverse(work.strips.slice(words));
+    // Rebase the disposable records in place. Neighboring texts share a warp of padding.
     Byte* pos = std::fill_n(packed.data() + table, lanes, Byte{});
     for (Word& word : words) {
         Byte* end = std::copy_n(word.data, word.length, pos);
@@ -1188,14 +1194,18 @@ bool solve(char** input, Triangle result, auto schedule) {
         const bool uniform = n < 2 || std::memcmp(p, p + 1, n - 1) == 0;
         words.push_back({p, static_cast<Length>(n), static_cast<std::uint16_t>(i), uniform});
     }
-    // CPU tiles settle runs separately. On the GPU, sort runs too so
-    // all words needing multiple panels stay in one contiguous prefix.
+    // CPU tiles settle runs separately. On the GPU, include runs in the
+    // same split so all multi-panel words stay in one contiguous prefix.
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     const auto tall = [](const Word& w) { return w.length > bits; };
-    // A triangle made entirely of short rows needs no length ordering.
-    // Keep neighboring output rows together when splitting it among workers.
-    if (!cpu || std::ranges::any_of(ranked, tall)) std::ranges::sort(ranked, std::greater{}, &Word::length);
+    // CPU packs group similar heights on mixed lists. Warps need only
+    // the long prefix sorted; keep the short strips in input order.
+    if (std::ranges::any_of(ranked, tall)) {
+        auto by_length = ranked;
+        if constexpr (!cpu) by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
+        std::ranges::sort(by_length, std::greater{}, &Word::length);
+    }
     const auto first = std::ranges::partition_point(ranked, tall);
     const auto work = PairDomain::split({0, static_cast<Index>(ranked.size())}, first - ranked.begin());
     // A block is exactly one warp (one thread on the CPU).
