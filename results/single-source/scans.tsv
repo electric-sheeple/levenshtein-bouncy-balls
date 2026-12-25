@@ -10,3 +10,7 @@ i-training/traversal	development	Can independent flips predict the fastest trave
 i-training/layout	development	Does tighter upload spacing transfer across list sizes and delays?
 i-training/team	development	Predict job size × ranking × capacity across independent training lists
 i-training/serial	development	Does changing tile capacity transfer to one worker?
+i-first-pass/swap	diagnostic	Exchange two identical upload policies in the comparison executable
+i-first-pass/normal	diagnostic	TITAN initial list pass in ordinary order with the probe driver
+i-first-pass/swapped	diagnostic	Swap two calls in the initial untimed pass only
+i-first-pass/repeat	diagnostic	Repeat the TITAN 1024-word cases in the original layout executable

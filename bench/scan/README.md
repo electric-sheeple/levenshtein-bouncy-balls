@@ -93,6 +93,9 @@ range of the three round medians as a percentage of their median, for
 beat both controls' fastest rounds within every process. `slower` is the
 reverse; `overlap` and `inconsistent` retain ambiguity. This is descriptive,
 not a significance test or an automatic ranking. No thresholds remove rows.
+A [TITAN retest](../../results/single-source/i-first-pass/) reversed the winner
+even though the same-function control looked quiet in both sessions. Keep
+the study ID when comparing later runs of the same executable.
 
 ```sql
 SELECT system, input, transform, config_id, processes, noisy, reserved_processes,

@@ -83,7 +83,7 @@ GB10 from 34.94 to 33.52, TITAN from 41.41 to 40.47.
 **Control warning:** at delay 2, full and wide have the *same* gaps and
 kernel fingerprints. Their times on TITAN at 1,024 differ by about 6%,
 despite a stable duplicate of the default. Do not rank small differences
-there without testing the separately compiled entries.
+there. The [same-binary retest](../i-first-pass/) even reversed a delay comparison.
 
 ## CPU results · the last measurement can change the choice
 
