@@ -52,3 +52,35 @@ uses only the E8-unroll square (not the extra E9 control); layout uses
 full vs active (wide is a spacing control). Comparing these budgets says
 nothing about confidence by itself. Show the variation on both seeds,
 and do not treat the two directions as independent replication.
+
+## GPU results · a joint win invisible to independent flips
+
+Checked call µs, **words**, median of the three process medians, seed 1 / 2.
+In each column after the first, change the specified setting(s) from
+length order with equal-stride pairing. Same E8 unrolling throughout.
+
+| 256 short words | Neither | Reverse | Pairing off | Both |
+|---|---:|---:|---:|---:|
+| Ada | 236.74 / 266.49 | 427.46 / 324.94 | 274.59 / 280.51 | **37.88 / 37.88** |
+| TITAN | 156.72 / 155.49 | 104.88 / 96.47 | 155.04 / 154.44 | **45.73 / 45.87** |
+| GB10 | 54.40 / 55.49 | 41.54 / 40.90 | 56.06 / 55.36 | **35.14 / 35.54** |
+
+On Ada **both single changes lost in all six processes**. Multiplying
+their ratios predicted 495–498 and 341–343 µs, not 38. Worst baseline
+duplicate difference 0.13% (rounded); worst round span 3.8%. Reverse
+order helps keep stores in a row; advancing lanes independently can break
+that pattern ([E9](../e9/)). This is **not** a 6× improvement over the
+current default: the separate E9 controls already took 37.52 / 37.72 µs.
+
+**Layout is not universal either.** At delay 1, replacing full gaps with
+active gaps helped on both 256-word lists on all three GPUs. At 1,024
+it still helped on Ada and GB10, but cost 7–9% on TITAN. Short lists
+have no long-word waves; delay can still affect guarding, spacing and
+the compiled kernel. Don't infer a wave cost. On standard, moving from
+delay 1 to 2 with fixed wide gaps took Ada from 40.97 to 43.62 µs,
+GB10 from 34.94 to 33.52, TITAN from 41.41 to 40.47.
+
+**Control warning:** at delay 2, full and wide have the *same* gaps and
+kernel fingerprints. Their times on TITAN at 1,024 differ by about 6%,
+despite a stable duplicate of the default. Do not rank small differences
+there without testing the separately compiled entries.
