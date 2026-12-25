@@ -8,7 +8,7 @@ development measurements that motivated a scan, not coverage of every cell.
 Include the standard list and independent short words, varying worker counts
 on CPU. See [CPU interactions](e8/cross-device.md),
 [GPU traversal](e9/), [GPU stage delay and padding](e10/) and
-[GPU mixtures and grid size](e11/) for
+[GPU mixtures and grid size](e11/) and [the bounded repeat](e12/) for
 the original observations and SQL import.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
