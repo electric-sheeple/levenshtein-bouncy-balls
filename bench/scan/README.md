@@ -120,3 +120,19 @@ python3 bench/scan/manifest.py build/train-plan --scans bench/scan/specialists.t
 
 The train and holdout seeds and byte hashes are pinned separately. Generate
 the latter with `--split holdout`; don't use their outcomes to select policies.
+
+## Conditional effects
+
+```sh
+python3 bench/scan/interactions.py results/single-source/g1/bounded \
+  --x LEV_CPU_SORT_SHORT OFF prefix --y LEV_CPU_TEXTS auto bounded > crossed.tsv
+```
+
+Each row compares a complete square in one executable, invocation and
+fixed setting. For example, `us_10` has changed only x. A positive
+`x_at_y0_pct` with a negative `x_at_y1_pct` means changing x hurts before
+changing y but helps afterward. `residual_pct` measures how far the joint
+time missed a prediction based on multiplying the individual ratios.
+A large residual is evidence against that model, not proof of a particular
+hardware mechanism. Incomplete squares are never filled from other builds.
+The duplicated default (`baseline_id`) need not be a corner of the square.

@@ -1,0 +1,5 @@
+scan	backend	setting	values
+traversal	cuda	LEV_GPU_PROFILE	e8
+traversal	cuda	LEV_GPU_ORDER	length,reverse
+traversal	cuda	LEV_GPU_PAIRING	equal_stride,off
+reference	cuda	LEV_GPU_PROFILE	e9

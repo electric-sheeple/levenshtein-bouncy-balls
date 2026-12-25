@@ -1,0 +1,3 @@
+scan	backend	setting	values
+serial	serial	LEV_CPU_PACKS	0,1
+serial	serial	LEV_CPU_SORT_SHORT	OFF,prefix

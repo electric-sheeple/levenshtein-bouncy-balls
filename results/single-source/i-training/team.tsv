@@ -1,0 +1,4 @@
+scan	backend	setting	values
+cube	omp	LEV_CPU_PACKS	0,1
+cube	omp	LEV_CPU_SORT_SHORT	OFF,prefix
+cube	omp	LEV_CPU_TEXTS	auto,bounded
