@@ -990,11 +990,16 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     // With more than ten workers the Spark also uses the slower Cortex-A725s.
     const bool mixed = cpu_width == 2 && concurrency > 10;
 
+    // A full short triangle can fill a single SIMD strip. Split its texts
+    // independently of the slots. Aim for 16–32 texts per job to amortize
+    // rebuilding the masks; mixed and hybrid bands retain the byte budget.
+    const Size rows = !work.strips.first && concurrency > 1 && texts.size() >= 32
+                          ? std::clamp(texts.size() / concurrency, Size{16}, Size{32}) : 0;
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
     // Split one axis of a tile. For runs, give wide workers separate result
-    // rows; otherwise reuse one histogram per text. All other tiles have a
-    // byte budget, with zero meaning one text for a partial rectangle.
+    // rows; otherwise reuse one histogram per text. A zero byte budget means
+    // one text for a partial rectangle.
     auto enqueue = [&](Tile tile, Size budget = 0) {
         if (tile.height > 1 && tile.slots == lanes)
             budget = concurrency == 1 ? ~Size{} : concurrency <= 8 ? 640 : mixed ? 256 : 384;
@@ -1003,10 +1008,17 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         for (Words batch = axis; !batch.empty();) {
             Size n = 1, bytes = batch.front().length;
             if (!tile.height) n = std::min<Size>(batch.size(), by_run ? 3 : 4);
+            else if (tile.height == 1 && rows) n = std::min(batch.size(), rows);
             else while (n < batch.size() && bytes + batch[n].length <= budget) bytes += batch[n++].length;
             if (tile.height == 1 && n == 1) n = streams(batch, tile.slots, lanes);
             axis = batch.first(n);
             tiles.push_back(tile);
+            // The last pattern follows the last text. Only the last batch.size()
+            // patterns can still be above the diagonal. Keep their slot numbers.
+            if (tile.height == 1) {
+                auto& group = tiles.back().patterns.group;
+                group = group.last(std::min(group.size(), batch.size()));
+            }
             batch = batch.subspan(n);
         }
     };
@@ -1043,7 +1055,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
             enqueue({group.subspan(full), {take(suffix, lanes)}});
     }
 
-    // Place each short pattern in the first slot with enough free rows, longest first.
+    // Place each short pattern in the first slot with enough free rows.
     // Two guard bits stop addition carries and reset both horizontal differences.
     // A partner's rows remain texts for later strips.
     for (auto shorts = work.strips.slice(texts); !shorts.empty();) {
@@ -1180,8 +1192,11 @@ bool solve(char** input, Triangle result, auto schedule) {
     // all words needing multiple panels stay in one contiguous prefix.
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
-    std::ranges::sort(ranked, std::greater{}, &Word::length);
-    const auto first = std::ranges::partition_point(ranked, [](const Word& w) { return w.length > bits; });
+    const auto tall = [](const Word& w) { return w.length > bits; };
+    // A triangle made entirely of short rows needs no length ordering.
+    // Keep neighboring output rows together when splitting it among workers.
+    if (!cpu || std::ranges::any_of(ranked, tall)) std::ranges::sort(ranked, std::greater{}, &Word::length);
+    const auto first = std::ranges::partition_point(ranked, tall);
     const auto work = PairDomain::split({0, static_cast<Index>(ranked.size())}, first - ranked.begin());
     // A block is exactly one warp (one thread on the CPU).
     auto launch = [&](auto blocks, auto jobs, long* mapped = nullptr) {

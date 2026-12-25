@@ -153,6 +153,16 @@ void check_boundaries() {
     columns.push_back(std::string(1025, 'b') + "a");
     check(columns);
 
+    // Split a packed triangle through a slot, including a one-text tail.
+    // Keep the lengths out of order and cross back to length-ranked work.
+    Words strips;
+    for (int i = 0; i < 258; ++i)
+        strips.push_back(std::string(2 + (7 * i) % 11, char(1 + i % 127)) + "\xff");
+    check(strips);
+    std::ranges::reverse(strips);
+    strips[17].append(64, 'x');
+    check(strips);
+
     // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
     // Send long carries through the first and change the matches on either side of the guards.
     for (char c : {'b', static_cast<char>(255)}) {
