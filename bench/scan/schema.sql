@@ -59,13 +59,14 @@ SELECT s.*, r.round_us AS median_us FROM series s JOIN (
 
 -- Entry 2 repeats entry 1's configuration. Negative change means faster.
 CREATE VIEW effects AS
+WITH paired AS MATERIALIZED (SELECT * FROM medians)
 SELECT c.*, b.config_id AS baseline_id, b.series_id AS baseline_series_id,
        d.series_id AS duplicate_series_id, b.median_us AS baseline_us, d.median_us AS duplicate_us,
        100.0 * (c.median_us - b.median_us) / b.median_us AS change_pct,
        100.0 * (d.median_us - b.median_us) / b.median_us AS duplicate_pct
-FROM medians b
-JOIN medians d USING (system, backend, batch, executable_sha256, compiler, affinity, input,
+FROM paired b
+JOIN paired d USING (system, backend, batch, executable_sha256, compiler, affinity, input,
                       input_sha256, transform, process, scope, status, config_id)
-JOIN medians c USING (system, backend, batch, executable_sha256, compiler, affinity, input,
+JOIN paired c USING (system, backend, batch, executable_sha256, compiler, affinity, input,
                       input_sha256, transform, process, scope, status)
 WHERE b.entry_index = 1 AND d.entry_index = 2 AND c.entry_index > 2;
