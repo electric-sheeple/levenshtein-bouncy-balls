@@ -144,6 +144,20 @@ using Wide = std::uint64_t; // A short pattern fits in one block.
 constexpr Size bits = std::numeric_limits<Wide>::digits;
 constexpr unsigned cpu_width = getArchSimdWidth<Wide>(api::host, deviceKind::cpu);
 
+// Independent compile-time choices: the useful traversal depends on whether
+// lanes advance together. A standalone build without CMake uses the E9 plan.
+struct WarpPlan {
+    enum Order { length, short_only, reverse } order;
+    enum Pairing { off, mixed_only, equal_stride } pairing;
+    unsigned short_unroll, wave_unroll, tail_unroll;
+};
+#ifdef LEV_GPU_ORDER
+constexpr WarpPlan gpu{WarpPlan::LEV_GPU_ORDER, WarpPlan::LEV_GPU_PAIRING,
+                       LEV_GPU_SHORT_UNROLL, LEV_GPU_WAVE_UNROLL, LEV_GPU_TAIL_UNROLL};
+#else
+constexpr WarpPlan gpu{WarpPlan::reverse, WarpPlan::off, 4, 32, 4};
+#endif
+
 struct Triangle {
     Index count;
     long* distances;
@@ -449,6 +463,7 @@ struct Schedule {
     Size bytes = 1;
     Index delay = 0;
     unsigned unroll = 1;
+    unsigned tail = unroll;
 };
 
 // Position of a fragment in a staged sweep. Unstaged work starts
@@ -510,7 +525,7 @@ struct Stripe {
     static_assert(shape.streams == 1 || (shape.streams == 2 && stages == 1));
     static_assert(!packed || (shape.blocks == 1 && stages == 1 && owners % V::width() == 0));
     static_assert(stages == 1 ? pace.delay == 0 : pace.delay > 0 && blocks > 0 && pace.bytes == 1);
-    static_assert(pace.bytes && pace.unroll);
+    static_assert(pace.bytes && pace.unroll && pace.tail);
     static_assert(local || (V::width() == 1 && owners == 1 && pace.delay == 1)); // One padded text per warp.
 
     std::conditional_t<blocks == 0, std::span<Column<V>>, std::array<Column<V>, blocks>> state;
@@ -619,9 +634,8 @@ struct Stripe {
                 for (unsigned i = 0; i < factor; ++i) tick(t + i, true);
             }
         }
-        // The short row and the predicated drain need much less unrolling
-        // than the full groups of a cooperative wave.
-        constexpr unsigned remainder = std::min(factor, 4u);
+        // Full groups and the predicated wave drain can use different clocks.
+        constexpr unsigned remainder = pace.tail;
         #pragma unroll remainder
         for (; t < length + binding.drain; t += pace.bytes) tick(t, t < length + skew);
     }
@@ -750,10 +764,11 @@ struct Stripe {
     }
 
     // Invert the mask lookup for every complete result held by this worker.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Window patterns, Size count) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Window patterns,
+                                                   Size count, Index step = 1) const {
         static_assert(local);
         for (Index t = 0; t < shape.streams; ++t) {
-            const Word& text = batch[t];
+            const Word& text = batch[t * step];
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
                 if (packed && &p <= &text) continue;
@@ -772,28 +787,30 @@ ALPAKA_FN_HOST_ACC void specialize(Size size, auto run) {
 }
 
 // Scheduling and execution agree on which equal-length texts share masks.
-ALPAKA_FN_HOST_ACC Size streams(Words words, Size slots, Size lanes) {
-    return slots <= 2 * lanes && words.size() > 1 && words[0].length == words[1].length ? 2 : 1;
+ALPAKA_FN_HOST_ACC Size streams(Words words, Size slots, Size lanes, Size stride = 1) {
+    return slots <= 2 * lanes && words.size() > stride && words[0].length == words[stride].length ? 2 : 1;
 }
 
 // A row reuses the same masks for every earlier text. SIMD slots may
 // contain several patterns behind guard rows. A warp broadcasts one
 // pattern and distributes the texts across its lanes instead.
 template<class V, Size Slots>
-ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle result, Strip strip, Alphabet used = {}) {
+ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle result, Strip strip,
+                                             Alphabet used = {}, bool pair = true) {
     constexpr Index stride = lanes_of<ALPAKA_TYPEOF(acc)>;
+    constexpr unsigned unroll = stride == 1 ? 2 : gpu.short_unroll;
     const Index lane = warp::getLaneIdx(acc);
     const auto [texts, patterns] = strip;
     const auto row = MatchRows<Wide>::scratch(acc, CVec<Index, 1, Slots>{});
     const auto table = row.filled(acc, patterns.size(), Window{patterns}, used);
     for (Index i = lane; i < texts.size();) {
-        // A pack can pair adjacent texts. Warp lanes must advance together to keep stores adjacent.
-        const Size n = stride == 1 ? streams(texts.subspan(i), Slots, V::width()) : 1;
+        // Pairing reuses masks but can pull warp lanes out of step on stores.
+        const Size n = pair ? streams(texts.subspan(i), Slots, V::width(), stride) : 1;
         specialize<1, 2>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
-            Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = stride == 1 ? 2u : 4u}> stripe;
-            const Byte* other = N == 2 ? texts[i + 1].data : nullptr;
+            Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = unroll}> stripe;
+            const Byte* other = N == 2 ? texts[i + stride].data : nullptr;
             stripe.sweep(Fragment{table, texts[i].length, {texts[i].data, other}});
-            stripe.finish(result, texts.subspan(i), {patterns}, patterns.size());
+            stripe.finish(result, texts.subspan(i), {patterns}, patterns.size(), stride);
         });
         i += n * stride;
     }
@@ -1113,7 +1130,8 @@ struct Jobs {
     ALPAKA_FN_ACC void operator()(Acc auto const& acc, Triangle result, Index covered = 0) const {
         const Index rank = acc[layer::block].idx().x();
         constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>;
-        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, Schedule{.delay = 1, .unroll = 32}>;
+        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes},
+                            Schedule{.delay = 1, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
         const Band columns{covered, strips.first};
         PairRow arc;
         if (rank < columns.count()) arc = columns.at(rank);
@@ -1123,7 +1141,9 @@ struct Jobs {
             arc = PairRow::rectangle(strips.width(), rank - columns.count() + 1, 0, strips.first);
             if (!arc.owner) {
                 const Strip strip = Strip::before(words + strips.first, {words + arc.first, 1});
-                return short_row<Simd<Wide, 1>, 1>(acc, result, strip);
+                const bool pair = gpu.pairing == WarpPlan::equal_stride ||
+                                  (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
+                return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
             }
             --arc.owner;
         }
@@ -1161,7 +1181,8 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
 
     // Reverse the short triangle, not the caller's indices. For input-ordered
     // strips the pattern now fixes the output row; text lanes walk along it.
-    std::ranges::reverse(work.strips.slice(words));
+    if (gpu.order == WarpPlan::reverse || (gpu.order == WarpPlan::short_only && !work.strips.first))
+        std::ranges::reverse(work.strips.slice(words));
     // Rebase the disposable records in place. Neighboring texts share a warp of padding.
     Byte* pos = std::fill_n(packed.data() + table, lanes, Byte{});
     for (Word& word : words) {
@@ -1199,11 +1220,12 @@ bool solve(char** input, Triangle result, auto schedule) {
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     const auto tall = [](const Word& w) { return w.length > bits; };
-    // CPU packs group similar heights on mixed lists. Warps need only
-    // the long prefix sorted; keep the short strips in input order.
-    if (std::ranges::any_of(ranked, tall)) {
+    // Keep the multi-panel prefix sorted in every plan. Only reverse traversal
+    // also needs input order in the short suffix of a mixed list.
+    if ((!cpu && gpu.order == WarpPlan::length) || std::ranges::any_of(ranked, tall)) {
         auto by_length = ranked;
-        if constexpr (!cpu) by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
+        if constexpr (!cpu && gpu.order == WarpPlan::reverse)
+            by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
         std::ranges::sort(by_length, std::greater{}, &Word::length);
     }
     const auto first = std::ranges::partition_point(ranked, tall);

@@ -68,3 +68,18 @@ SELECT s.*, i.words, i.pairs, i.over64, i.equal_stride32, i.total_bytes, i.runs,
 FROM speedups s JOIN inputs i USING (input) JOIN variants v USING (variant)
 JOIN systems g USING (system) JOIN builds b USING (system, variant)
 WHERE b.backend = 'cuda';
+
+-- Only project policies expressible in the current solver. Do not silently
+-- substitute another upload, partition or outer-loop strategy for a probe.
+CREATE VIEW gpu_settings AS
+SELECT variant,
+       CASE WHEN short_only_order = 'length_desc' THEN 'length'
+            WHEN mixed_short_order = 'length_desc' THEN 'short_only'
+            ELSE 'reverse' END AS lev_gpu_order,
+       CASE lane_pairing WHEN 'equal_stride32' THEN 'equal_stride'
+            ELSE lane_pairing END AS lev_gpu_pairing,
+       short_unroll AS lev_gpu_short_unroll, wave_unroll AS lev_gpu_wave_unroll,
+       tail_unroll AS lev_gpu_tail_unroll
+FROM variants
+WHERE mixed_split IN ('length_sort', 'stable_partition')
+  AND outer_unroll = 'auto' AND upload_order = 'traversal';

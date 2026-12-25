@@ -13,6 +13,12 @@
 [`levenshtein.cpp`](levenshtein.cpp) computes all 2,556 byte Levenshtein distances of the 72-word list.
 Build it with [alpaka](https://github.com/electric-sheeple/alpaka/tree/516a0d29be5adca20d86003ec2adaa97cecacaca)
 and `-DLEV_BACKEND=serial`, `omp` or `cuda`. Serial and OpenMP run the same CPU tiles.
+The [tuning controls](experiments/README.md#single-source-tuning) select different
+paths in this file. For example, compare `gpu-e8` and `gpu-e9` to see how
+[traversal and pairing interact](results/single-source/e9/) on three GPUs.
+The [timings are TSVs](results/single-source/e9/#import-the-measurements)
+with PostgreSQL and SQLite loaders.
+
 Every Myers scan uses `Stripe::sweep`. A CPU worker holds a whole SIMD pack; each GPU
 thread holds an `alpaka::Simd` of width one. `Group` maps both to logical positions.
 `Stripe` uses those coordinates to select a mask, route the carry and read the final column.

@@ -1,8 +1,8 @@
 # E9: which end of a pair owns the output row?
 
-[Candidate](../../../levenshtein.cpp) `f70ef51` vs [E8](../e8/cross-device.md) `606d3b5`.
-**Keep for investigation:** much faster on short lists, but the standard
-72-word benchmark still costs 2.0% more on GB10.
+Historical E9 `f70ef51` vs [E8](../e8/cross-device.md) `606d3b5`.
+**Retest both plans:** E9 is much faster on short lists, but the standard
+72-word benchmark cost 2.0% more on GB10.
 
 | CUDA, µs per checked list, E8 → E9 | RTX 2000E Ada | TITAN RTX | GB10 |
 | --- | ---: | ---: | ---: |
@@ -72,6 +72,22 @@ The `order` study on the same 256 random words, with unrolling held fixed:
   builds and the extra lists on both GB10 hybrid splits. CPU primary
   `.text` hashes matched E8 on all six builds; CPUs were not re-timed.
   CUDA hashes cover kernel instruction bytes, not host code.
+
+## Tuning the current solver
+
+Use the [compile-time controls](../../../experiments/README.md#single-source-tuning)
+to compare these policies from the current file, not just the old snapshots.
+For the final campaign, cross order with pairing at fixed unroll, then vary
+short and drain unrolling separately. Keep the standard list, `n256`, `w256`,
+`edge64`, `one65` and `n2048` on all three GPUs: the preferred settings
+depend on the mix of lengths and the amount of output.
+
+The `gpu_settings` view maps 20 of the 33 historical variants onto CMake
+overrides. For each column after `variant`, uppercase the name and pass
+`-DNAME=value`. Probes requiring different partition, upload or outer-loop
+code are excluded, not approximated. These are **settings to retest**,
+not new measurements. On GB10 all seven named profiles reproduced the
+archived kernel instruction hashes; that does not verify host-side costs.
 
 ## Import the measurements
 

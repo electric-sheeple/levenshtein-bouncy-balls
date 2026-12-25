@@ -50,7 +50,7 @@ foreach(name IN LISTS LEV_COMPARE)
     else()
         lev_source("${name}" source)
         string(MAKE_C_IDENTIFIER "entry_${name}" symbol)
-        lev_library(${symbol} "${source}")
+        lev_library(${symbol} "${source}" "${plan_${name}}")
         # As in build.sh, rename only the exported function, not the struct member of the same name.
         add_custom_command(TARGET ${symbol} POST_BUILD
             COMMAND "${CMAKE_OBJCOPY}" --redefine-sym "distances=${symbol}" "$<TARGET_FILE:${symbol}>" VERBATIM)

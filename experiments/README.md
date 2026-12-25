@@ -7,6 +7,7 @@ for a single checker (`LEV_EXPERIMENT`) or a list of competitors (`LEV_COMPARE`)
 | Name | Implementation | Where it runs |
 | --- | --- | --- |
 | [`final`](../levenshtein.cpp) | Standalone entry, CPU packs or GPU warps | CPU, GPU |
+| [`gpu-*`](#single-source-tuning) | Fixed profiles of the same standalone entry | CUDA |
 | [`patterns`](forms/patterns_across_lanes.cpp) | Original patterns across lanes | CPU |
 | [`blocks`](forms/blocks_across_lanes.cpp) | Original blocks across lanes | CPU, GPU |
 | [`multicore`](multicore.cpp) | Route B: independent pair tiles | CPU |
@@ -52,6 +53,32 @@ Without a word list, the [comparison driver](../bench/compare.cpp) checks the bo
 of every entry. With a list it also checks each timed call against the C reference and
 writes three medians per input as TSV. The first entry runs twice as a noise control.
 Add single-file entries to [the catalog](entries.cmake); the driver needs no per-entry edits.
+
+## Single-source tuning
+
+These are compile-time choices in [one solver](../levenshtein.cpp), not
+alternative source files. In the CUDA example above, try
+`-DLEV_COMPARE='gpu-e8;gpu-rev;gpu-solo;gpu-allshort;gpu-e9;final'`.
+The first four entries cross traversal with pairing. Fixed entries do **not**
+inherit overrides for `final`. Without a list this checks all selected plans.
+
+Set `-DLEV_GPU_PROFILE=e8` for the previous plan, or `e9` (default) for
+the new one. Other starting profiles: `rev`, `solo`, `allshort`, `guard`,
+`prefix`. Override any of these axes independently; an empty value inherits
+the profile. Use fresh build directories to avoid stale cache overrides.
+
+| CMake option | Values | E8 | E9 |
+| --- | --- | --- | --- |
+| `LEV_GPU_ORDER` | `length` sorts all, `short_only` reverses only all-short lists, `reverse` reverses even the short suffix of mixed lists | length | reverse |
+| `LEV_GPU_PAIRING` | Pair equal-length texts at warp stride: `off`, `mixed_only`, `equal_stride` | equal_stride | off |
+| `LEV_GPU_SHORT_UNROLL` | Short-row loop, 1–64 | 2 | 4 |
+| `LEV_GPU_WAVE_UNROLL` | Full cooperative group, 1–64 | 32 | 32 |
+| `LEV_GPU_TAIL_UNROLL` | Predicated drain, 1–64 | 32 | 4 |
+
+For example, `-DLEV_GPU_PROFILE=e8 -DLEV_GPU_PAIRING=off` isolates the
+pairing change. For hybrid, the CPU determines ownership and initial rank;
+the GPU can reverse its own short band, not re-sort the CPU's records.
+See the [measured choices and retest cases](../results/single-source/e9/#tuning-the-current-solver).
 
 ## One list on OpenMP and CUDA
 
