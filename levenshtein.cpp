@@ -850,11 +850,24 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void count_runs(Acc auto const& acc, Triangle res
 
 namespace packs {
 using Bits = Wide;
+// Tile capacity and job size are independent. Zero packs selects the native
+// heuristic; a negative text cap selects adaptive jobs, zero the byte budget.
+struct Plan {
+    unsigned packs;
+    int texts;
+    bool sort_short, trim;
+};
+#ifdef LEV_CPU_PACKS
+constexpr Plan plan{LEV_CPU_PACKS, LEV_CPU_TEXTS, LEV_CPU_SORT_SHORT, LEV_CPU_TRIM};
+#else
+constexpr Plan plan{0, -1, false, true};
+#endif
+
 // Width and tile budgets are heuristics measured on Ryzen 9950X3D, i9-10980XE
 // and DGX Spark. Register pressure and microarchitecture matter as well as width.
 // On a two-lane CPU, advance two independent registers per pack.
 constexpr unsigned lanes = cpu_width == 2 ? 4 : cpu_width;
-constexpr unsigned flat_packs = cpu_width == 2 ? 4 : 8;
+constexpr unsigned flat_packs = plan.packs ? plan.packs : cpu_width == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
 constexpr Size first_triple = 4, first_tall = 6, max_height = 16;
 constexpr Size half(Size n) { return divCeil(n, Size{2}); }
@@ -1013,8 +1026,11 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     // A full short triangle can fill a single SIMD strip. Split its texts
     // independently of the slots. Aim for 16–32 texts per job to amortize
     // rebuilding the masks; mixed and hybrid bands retain the byte budget.
-    const Size rows = !work.strips.first && concurrency > 1 && texts.size() >= 32
-                          ? std::clamp(texts.size() / concurrency, Size{16}, Size{32}) : 0;
+    Size rows = 0;
+    if (!work.strips.first && concurrency > 1) {
+        if constexpr (plan.texts >= 0) rows = plan.texts;
+        else if (texts.size() >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
+    }
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
     // Split one axis of a tile. For runs, give wide workers separate result
@@ -1035,7 +1051,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
             tiles.push_back(tile);
             // The last pattern follows the last text. Only the last batch.size()
             // patterns can still be above the diagonal. Keep their slot numbers.
-            if (tile.height == 1) {
+            if (plan.trim && tile.height == 1) {
                 auto& group = tiles.back().patterns.group;
                 group = group.last(std::min(group.size(), batch.size()));
             }
@@ -1222,7 +1238,8 @@ bool solve(char** input, Triangle result, auto schedule) {
     const auto tall = [](const Word& w) { return w.length > bits; };
     // Keep the multi-panel prefix sorted in every plan. Only reverse traversal
     // also needs input order in the short suffix of a mixed list.
-    if ((!cpu && gpu.order == WarpPlan::length) || std::ranges::any_of(ranked, tall)) {
+    constexpr bool sort_short = cpu ? packs::plan.sort_short : gpu.order == WarpPlan::length;
+    if (sort_short || std::ranges::any_of(ranked, tall)) {
         auto by_length = ranked;
         if constexpr (!cpu && gpu.order == WarpPlan::reverse)
             by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};

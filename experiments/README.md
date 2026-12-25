@@ -57,7 +57,27 @@ Add single-file entries to [the catalog](entries.cmake); the driver needs no per
 ## Single-source tuning
 
 These are compile-time choices in [one solver](../levenshtein.cpp), not
-alternative source files. In the CUDA example above, try
+alternative source files. [Pending scans](../results/single-source/retest.tsv)
+record the combinations to revisit on the final code.
+
+### CPU tiles
+
+| CMake option | Meaning | Default |
+| --- | --- | --- |
+| `LEV_CPU_PACKS` | SIMD packs per short tile, 1–8; 0 uses the width heuristic | 0 |
+| `LEV_CPU_TEXTS` | Texts per job in a full short triangle on a team: 2–65536, 0 for byte budgets, `auto` for adaptive splitting | auto |
+| `LEV_CPU_SORT_SHORT` | Sort by length even if all non-run words are short | OFF |
+| `LEV_CPU_TRIM` | Skip patterns already below the diagonal of a batch | ON |
+
+For the [E7 scheduling choices](../results/single-source/e8/) use
+`-DLEV_CPU_TEXTS=0 -DLEV_CPU_SORT_SHORT=ON -DLEV_CPU_TRIM=OFF`.
+Capacity is **packs × logical lanes**, not a SIMD width override. To test
+eight slots on the measured x86 machines use `-DLEV_CPU_PACKS=1`; on GB10
+use `-DLEV_CPU_PACKS=2`. These settings also apply to hybrid's CPU half.
+
+### GPU traversal
+
+In the CUDA example above, try
 `-DLEV_COMPARE='gpu-e8;gpu-rev;gpu-solo;gpu-allshort;gpu-e9;final'`.
 The first four entries cross traversal with pairing. Fixed entries do **not**
 inherit overrides for `final`. Without a list this checks all selected plans.

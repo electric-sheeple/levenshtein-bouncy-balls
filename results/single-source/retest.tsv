@@ -1,0 +1,15 @@
+scan	backend	setting	values	evidence
+cpu-order	omp	LEV_CPU_SORT_SHORT	OFF,ON	e8/x86-controls.tsv
+cpu-order	omp	LEV_CPU_TEXTS	auto,0	e8/controls.tsv
+cpu-order	omp	LEV_CPU_TRIM	ON,OFF	e8/x86-controls.tsv
+cpu-tile	omp	LEV_CPU_PACKS	0,1,2,4,8	e8/slots.tsv
+cpu-tile	omp	LEV_CPU_TEXTS	auto,0,8,16,32	e8/scaling.tsv
+gpu-order	cuda	LEV_GPU_PROFILE	e8	e9/sweep.tsv
+gpu-order	cuda	LEV_GPU_ORDER	length,short_only,reverse	e9/sweep.tsv
+gpu-order	cuda	LEV_GPU_PAIRING	off,mixed_only,equal_stride	e9/sweep.tsv
+gpu-clock	cuda	LEV_GPU_PROFILE	e8,e9	e9/standard.tsv
+gpu-clock	cuda	LEV_GPU_SHORT_UNROLL	2,4,8	e9/sweep.tsv
+gpu-clock	cuda	LEV_GPU_WAVE_UNROLL	24,32	e9/sweep.tsv
+gpu-clock	cuda	LEV_GPU_TAIL_UNROLL	4,32	e9/sweep.tsv
+hybrid-split	hybrid	LEV_HYBRID_MIN_WORDS	0,73,145,65536	../hybrid/three-way.tsv
+hybrid-split	hybrid	LEV_GPU_PROFILE	e8,e9	e9/standard.tsv

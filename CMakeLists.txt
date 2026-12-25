@@ -40,6 +40,26 @@ if(LEV_BACKEND)
 endif()
 add_subdirectory("${LEV_ALPAKA}" alpaka)
 
+set(LEV_CPU_PACKS 0 CACHE STRING "SIMD packs per short tile (0: native heuristic, 1..8: fixed)")
+set(LEV_CPU_TEXTS auto CACHE STRING "Texts per short team job (auto, 0: byte budget, 2..65536: fixed)")
+option(LEV_CPU_SORT_SHORT "Length-sort even a triangle of only short CPU words" OFF)
+option(LEV_CPU_TRIM "Omit patterns below the diagonal of a short CPU batch" ON)
+
+function(lev_cpu_plan target)
+    if(NOT LEV_CPU_PACKS MATCHES "^[0-8]$")
+        message(FATAL_ERROR "LEV_CPU_PACKS must be 0..8")
+    endif()
+    set(texts "${LEV_CPU_TEXTS}")
+    if(texts STREQUAL "auto")
+        set(texts -1)
+    elseif(NOT texts MATCHES "^(0|[2-9]|[1-9][0-9]+)$" OR texts GREATER 65536)
+        message(FATAL_ERROR "LEV_CPU_TEXTS must be auto, 0 or 2..65536")
+    endif()
+    target_compile_definitions(${target} PRIVATE
+        LEV_CPU_PACKS=${LEV_CPU_PACKS} LEV_CPU_TEXTS=${texts}
+        LEV_CPU_SORT_SHORT=$<BOOL:${LEV_CPU_SORT_SHORT}> LEV_CPU_TRIM=$<BOOL:${LEV_CPU_TRIM}>)
+endfunction()
+
 # The same translation unit can be linked several times by the comparison
 # driver. Fixed gpu-* entries never inherit the tuner's overrides for final.
 set(gpu_profiles e8 rev solo allshort guard prefix e9)
@@ -98,7 +118,9 @@ macro(lev_library target source profile)
     endif()
     add_library(${target} STATIC "${lev_input}")
     target_link_libraries(${target} PRIVATE alpaka::alpaka)
-    if("${source}" STREQUAL "levenshtein.cpp")
+    get_filename_component(lev_path "${source}" ABSOLUTE)
+    if(lev_path STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/levenshtein.cpp")
+        lev_cpu_plan(${target})
         lev_gpu_plan(${target} "${profile}")
     endif()
     target_compile_definitions(${target} PRIVATE LEV_WARPS_PER_BLOCK=${LEV_WARPS_PER_BLOCK})
