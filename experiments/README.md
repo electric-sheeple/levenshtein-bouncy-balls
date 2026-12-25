@@ -96,11 +96,13 @@ the profile. Use fresh build directories to avoid stale cache overrides.
 | `LEV_GPU_WAVE_UNROLL` | Full cooperative group, 1–64 | 32 | 32 |
 | `LEV_GPU_TAIL_UNROLL` | Predicated drain, 1–64 | 32 | 4 |
 | `LEV_GPU_DELAY` | Ticks between successive warp stages, 1–4 | 1 | 1 |
-| `LEV_GPU_PADDING` | Zero gap between texts: `full` warp lag budget or `active` stage lag | full | full |
+| `LEV_GPU_PADDING` | Zero-filled gap between texts: `full` warp lag budget, `active` stage lag, or `wide` full budget with a two-tick minimum | full | full |
 
 For example, `-DLEV_GPU_PROFILE=e8 -DLEV_GPU_PAIRING=off` isolates the
 pairing change. Compare `-DLEV_COMPARE='gpu-e8;gpu-e9;gpu-e10;final'` and
 `-DLEV_GPU_DELAY=2` to separate [E10's delay change from its padding change](../results/single-source/e10/).
+Use `-DLEV_GPU_PADDING=wide` at both delays 1 and 2 to hold the leading
+guard and each gap at 64 bytes on a 32-lane warp.
 For hybrid, the CPU determines ownership and initial rank;
 the GPU can reverse its own short band, not re-sort the CPU's records.
 See the [measured choices and retest cases](../results/single-source/e9/#tuning-the-current-solver).

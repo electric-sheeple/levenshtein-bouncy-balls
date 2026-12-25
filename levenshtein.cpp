@@ -151,7 +151,7 @@ struct WarpPlan {
     enum Pairing { off, mixed_only, equal_stride } pairing;
     unsigned short_unroll, wave_unroll, tail_unroll;
     Index delay;
-    enum Padding { full, active } padding;
+    enum Padding { full, active, wide } padding;
 };
 #ifdef LEV_GPU_ORDER
 constexpr WarpPlan gpu{WarpPlan::LEV_GPU_ORDER, WarpPlan::LEV_GPU_PAIRING,
@@ -1189,7 +1189,9 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
     // leading guard. Between words only active stages need zeroes; the
     // same gap covers the drain. Short-only lists need just a terminator.
     const Index longest = words.front().length;
-    const Index guard = lanes * gpu.delay;
+    // Keep word addresses fixed when comparing one and two ticks, never under-pad a longer delay.
+    constexpr Index budget = gpu.padding == WarpPlan::wide ? std::max(Index{2}, gpu.delay) : gpu.delay;
+    const Index guard = lanes * budget;
     Index gap = guard;
     if constexpr (gpu.padding == WarpPlan::active)
         gap = work.strips.first ? std::min(lanes - 1, (longest - 1) / width) * gpu.delay : 1;
