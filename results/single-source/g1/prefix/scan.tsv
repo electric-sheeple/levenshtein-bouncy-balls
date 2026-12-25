@@ -1,0 +1,5 @@
+scan	backend	setting	values
+ranking	serial	LEV_CPU_SORT_SHORT	OFF,prefix
+ranking	omp	LEV_CPU_SORT_SHORT	OFF,prefix
+ranking	omp	LEV_CPU_TEXTS	auto,0
+full-sort	omp	LEV_CPU_SORT_SHORT	ON

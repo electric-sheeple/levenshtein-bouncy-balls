@@ -144,6 +144,10 @@ using Wide = std::uint64_t; // A short pattern fits in one block.
 constexpr Size bits = std::numeric_limits<Wide>::digits;
 constexpr unsigned cpu_width = getArchSimdWidth<Wide>(api::host, deviceKind::cpu);
 
+// Length-sort the short suffix only on mixed lists, always, or never.
+// In all three cases the long prefix is sorted.
+enum class Sort { mixed, all, prefix };
+
 // Independent compile-time choices: the useful traversal depends on whether
 // lanes advance together. A standalone build without CMake uses the E9 plan.
 struct WarpPlan {
@@ -879,12 +883,13 @@ using Bits = Wide;
 struct Plan {
     unsigned packs;
     int texts;
-    bool sort_short, trim;
+    Sort sort;
+    bool trim;
 };
 #ifdef LEV_CPU_PACKS
-constexpr Plan plan{LEV_CPU_PACKS, LEV_CPU_TEXTS, LEV_CPU_SORT_SHORT, LEV_CPU_TRIM};
+constexpr Plan plan{LEV_CPU_PACKS, LEV_CPU_TEXTS, Sort{LEV_CPU_SORT_SHORT}, LEV_CPU_TRIM};
 #else
-constexpr Plan plan{0, -1, false, true};
+constexpr Plan plan{0, -1, Sort::mixed, true};
 #endif
 
 // Width and tile budgets are heuristics measured on Ryzen 9950X3D, i9-10980XE
@@ -1269,12 +1274,13 @@ bool solve(char** input, Triangle result, auto schedule) {
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     const auto tall = [](const Word& w) { return w.length > bits; };
-    // Keep the multi-panel prefix sorted in every plan. Only reverse traversal
-    // also needs input order in the short suffix of a mixed list.
-    constexpr bool sort_short = cpu ? packs::plan.sort_short : gpu.order == WarpPlan::length;
-    if (sort_short || std::ranges::any_of(ranked, tall)) {
+    // Ordering short words also changes the locality of their output stores.
+    // Preserve their order here, not necessarily through run peeling or packing.
+    constexpr Sort sort = cpu ? packs::plan.sort : gpu.order == WarpPlan::length ? Sort::all
+                           : gpu.order == WarpPlan::reverse ? Sort::prefix : Sort::mixed;
+    if (sort == Sort::all || std::ranges::any_of(ranked, tall)) {
         auto by_length = ranked;
-        if constexpr (!cpu && gpu.order == WarpPlan::reverse)
+        if constexpr (sort == Sort::prefix)
             by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
         std::ranges::sort(by_length, std::greater{}, &Word::length);
     }

@@ -42,7 +42,9 @@ add_subdirectory("${LEV_ALPAKA}" alpaka)
 
 set(LEV_CPU_PACKS 0 CACHE STRING "SIMD packs per short tile (0: native heuristic, 1..8: fixed)")
 set(LEV_CPU_TEXTS auto CACHE STRING "Texts per short team job (auto, 0: byte budget, 2..65536: fixed)")
-option(LEV_CPU_SORT_SHORT "Length-sort even a triangle of only short CPU words" OFF)
+set(LEV_CPU_SORT_SHORT OFF CACHE STRING "Sort short CPU words on mixed lists only (OFF), always (ON) or never (prefix)")
+set(cpu_orders OFF ON prefix)
+set_property(CACHE LEV_CPU_SORT_SHORT PROPERTY STRINGS ${cpu_orders})
 option(LEV_CPU_TRIM "Omit patterns below the diagonal of a short CPU batch" ON)
 
 function(lev_cpu_plan target)
@@ -55,9 +57,13 @@ function(lev_cpu_plan target)
     elseif(NOT texts MATCHES "^(0|[2-9]|[1-9][0-9]+)$" OR texts GREATER 65536)
         message(FATAL_ERROR "LEV_CPU_TEXTS must be auto, 0 or 2..65536")
     endif()
+    list(FIND cpu_orders "${LEV_CPU_SORT_SHORT}" order)
+    if(order LESS 0)
+        message(FATAL_ERROR "LEV_CPU_SORT_SHORT must be OFF, ON or prefix")
+    endif()
     target_compile_definitions(${target} PRIVATE
         LEV_CPU_PACKS=${LEV_CPU_PACKS} LEV_CPU_TEXTS=${texts}
-        LEV_CPU_SORT_SHORT=$<BOOL:${LEV_CPU_SORT_SHORT}> LEV_CPU_TRIM=$<BOOL:${LEV_CPU_TRIM}>)
+        LEV_CPU_SORT_SHORT=${order} LEV_CPU_TRIM=$<BOOL:${LEV_CPU_TRIM}>)
 endfunction()
 
 # The same translation unit can be linked several times by the comparison

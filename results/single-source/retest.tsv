@@ -21,3 +21,6 @@ gpu-codegen	cuda	LEV_GPU_PAIRING	equal_stride,off	e10/contrasts.tsv
 gpu-fixed-layout	cuda	LEV_GPU_PROFILE	e9	e11/series.tsv
 gpu-fixed-layout	cuda	LEV_GPU_PADDING	wide	e11/plans.tsv
 gpu-fixed-layout	cuda	LEV_GPU_DELAY	1,2	e11/grid.tsv
+cpu-prefix	serial	LEV_CPU_SORT_SHORT	OFF,prefix	g1/prefix
+cpu-prefix	omp	LEV_CPU_SORT_SHORT	OFF,prefix	g1/prefix
+cpu-prefix	omp	LEV_CPU_PACKS	0,1	g1/prefix

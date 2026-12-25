@@ -15,10 +15,10 @@ class Retests(unittest.TestCase):
 
     def test_existing_scans(self):
         configs, requests = plan(ROOT, [self.standard], workers=16, processes=2)
-        self.assertEqual(len(requests), 96)
+        self.assertEqual(len(requests), 102)
         ids = {r['config_id'] for r in requests}
         self.assertEqual(Counter(r['backend'] for r in configs if r['config_id'] in ids),
-                         {'omp': 31, 'cuda': 48, 'hybrid': 8})
+                         {'serial': 2, 'omp': 33, 'cuda': 48, 'hybrid': 8})
         self.assertEqual({r['config_id'] for r in configs}, ids | {r['baseline_id'] for r in requests})
         for row in requests:
             self.assertEqual(row['legality'], 'legal')
@@ -67,6 +67,8 @@ class Retests(unittest.TestCase):
         for case, workers in [(self.standard, 16), (short, 1)]:
             self.assertIn('LEV_CPU_TEXTS', context('omp', settings, case, workers)[1])
         self.assertNotIn('LEV_CPU_TEXTS', context('omp', settings, short, 16)[1])
+        prefix = resolve(self.spec, 'omp', {'LEV_CPU_SORT_SHORT': 'prefix'})
+        self.assertNotIn('LEV_CPU_SORT_SHORT', context('omp', prefix, self.standard, 16)[1])
         _, requests = plan(ROOT, [workload(ROOT, 'long9')])
         codegen = [r for r in requests if r['scan'] == 'gpu-codegen']
         self.assertEqual(len(codegen), 4)
@@ -75,7 +77,8 @@ class Retests(unittest.TestCase):
     def test_domains(self):
         for backend, key, value in [('cuda', 'LEV_GPU_WAVE_UNROLL', '65'), ('cuda', PROFILE, 'e11'),
                                     ('cuda', 'LEV_GPU_DELAY', '0'), ('omp', 'LEV_CPU_TEXTS', '1'),
-                                    ('serial', 'LEV_CPU_PACKS', '9'), ('hybrid', SPLIT, '65537')]:
+                                    ('serial', 'LEV_CPU_PACKS', '9'), ('serial', 'LEV_CPU_SORT_SHORT', 'reverse'),
+                                    ('hybrid', SPLIT, '65537')]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 resolve(self.spec, backend, {key: value})
         with self.assertRaises(NotImplementedError):

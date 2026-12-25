@@ -14,6 +14,8 @@ on CPU. See [CPU interactions](e8/cross-device.md),
 the original observations and SQL import.
 See [the post-sweep source audit](f/) and [decision inventory](f/decisions.tsv) for the next comparisons.
 [G1](g1/) crosses CPU choices, tests launch binding and traces per-SM work.
+Include a [one-byte transition](g1/prefix/) in the CPU scans, not just
+pure short lists. [I preflight](i-preflight/) rehearses the specialist comparison.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with

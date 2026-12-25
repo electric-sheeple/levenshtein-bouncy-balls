@@ -45,9 +45,10 @@ def cmake(root):
         value, = re.findall(r'(?m)^set\(' + key + r'\s+([^)]*)\)', source)
         return value.split()
 
-    defaults = {k: literal(k)[0].strip('"') for k in (*CPU[:2], PROFILE, SPLIT)}
-    for k in CPU[2:]:
-        defaults[k], = re.findall(r'(?m)^option\(' + k + r' .* (ON|OFF)\)', source)
+    defaults = {k: literal(k)[0].strip('"') for k in (*CPU[:3], PROFILE, SPLIT)}
+    defaults[CPU[3]], = re.findall(r'(?m)^option\(LEV_CPU_TRIM .* (ON|OFF)\)', source)
+    if literal('cpu_orders') != ['OFF', 'ON', 'prefix']:
+        raise ValueError('CPU order encoding changed')
     keys, = re.findall(r'foreach\(key IN ITEMS (ORDER [^)]+)\)', source)
     axes = ['LEV_GPU_' + x for x in keys.split()]
     profiles = {p: dict(zip(axes, literal('gpu_' + p), strict=True)) for p in literal('gpu_profiles')}
@@ -80,9 +81,10 @@ def resolve(spec, backend, request):
         texts = settings[CPU[1]]
         if texts != 'auto' and (not re.fullmatch('0|[2-9]|[1-9][0-9]+', texts) or int(texts) > 65536):
             raise ValueError(CPU[1])
-        for k in CPU[2:]:
-            if settings[k] not in ('ON', 'OFF'):
-                raise ValueError(k)
+        if settings[CPU[2]] not in ('OFF', 'ON', 'prefix'):
+            raise ValueError(CPU[2])
+        if settings[CPU[3]] not in ('OFF', 'ON'):
+            raise ValueError(CPU[3])
     if backend in ('cuda', 'hybrid'):
         name = request.get(PROFILE, defaults[PROFILE])
         if name not in profiles:
@@ -156,7 +158,9 @@ def context(backend, settings, case, workers):
         # Every uniform word is peeled first. Bound nonuniform long count from below.
         max_long_runs = int(case.get('runs', words)) - int(case.get('uniform_short', 0))
         if longs == words or longs > max_long_runs:
-            inactive.extend(CPU[1:3])
+            inactive.append(CPU[1])
+        if words - longs < 2:
+            inactive.append(CPU[2])
         if longs == words:
             inactive.extend((CPU[0], CPU[3]))
     elif backend == 'cuda':
