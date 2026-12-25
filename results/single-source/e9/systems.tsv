@@ -1,0 +1,4 @@
+system	cpu	gpu	sm	nvcc	clang	gcc
+ada	Ryzen_9_9950X3D	RTX_2000E_Ada	89	13.5.79	22.1.2	15.2.0
+titan	i9-10980XE	TITAN_RTX	75	13.0.88	22.1.8	15.2.0
+spark	DGX_Spark	GB10	121	13.0.48	22.1.8	15.2.0
