@@ -11,7 +11,7 @@ import shutil
 import statistics
 import subprocess as sp
 
-from manifest import cmake, digest, identity, resolve, rows, snapshot, write
+from manifest import cmake, digest, identity, resolve, rows, snapshot, source, write
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,13 +20,12 @@ def batches(manifest, backend):
     """Deduplicate requests, not settings whose paths happen to be inactive."""
     spec = cmake(ROOT)
     baseline = identity(backend, resolve(spec, backend, {}))
-    source = digest(ROOT / 'levenshtein.cpp')
     configs, cases, cells = {}, {}, set()
     for r in rows(manifest / 'requests.tsv'):
         if r['backend'] != backend or r['legality'] != 'legal':
             continue
         flags = resolve(spec, backend, json.loads(r['requested']))
-        if (identity(backend, flags), baseline, source, 'call', '3', '51') != tuple(
+        if (identity(backend, flags), baseline, digest(source(ROOT, flags)), 'call', '3', '51') != tuple(
                 r[k] for k in ('config_id', 'baseline_id', 'source_sha256', 'scope', 'runs', 'trials')):
             raise ValueError(f'Stale or unsupported request {r["request_id"]}')
         configs[r['config_id']] = flags
@@ -36,6 +35,8 @@ def batches(manifest, backend):
             raise ValueError('Inconsistent input or repetitions')
     if not configs:
         raise ValueError('No legal requests for this backend')
+    if all('ENTRY' in flags for flags in configs.values()):
+        raise ValueError('Include final alongside specialists')
     if len(cells) != len(configs) * len(cases):
         raise ValueError('Run sparse inputs as separate manifests')
     configs.pop(baseline, None)
@@ -53,14 +54,16 @@ def build(args, folder, configs):
                f'-DLEV_ALPAKA={third}/alpaka', f'-DLEV_REFERENCE={third}/languages/levenshtein/c']
     if args.backend == 'cuda':
         options += [f'-DCMAKE_CUDA_ARCHITECTURES={args.sm}']
-    source = (ROOT / 'levenshtein.cpp').read_bytes()
     entries = ['final']
     for key, flags in configs.items():
         name = 'v' + key
-        path = folder / (name + '.cpp')
-        macros = {'auto': '-1', 'OFF': '0', 'ON': '1'}
-        prefix = ''.join(f'#define {k} {macros.get(v, v)}\n' for k, v in flags.items())
-        path.write_bytes(prefix.encode() + source)
+        path = source(ROOT, flags)
+        if 'ENTRY' not in flags:
+            macros = {'auto': '-1', 'OFF': '0', 'ON': '1'}
+            prefix = ''.join(f'#define {k} {macros.get(v, v)}\n' for k, v in flags.items())
+            copy = folder / (name + '.cpp')
+            copy.write_bytes(prefix.encode() + path.read_bytes())
+            path = copy
         entries.append(name)
         options.append(f'-Dlev_{name}:FILEPATH={path}')
     options.append('-DLEV_COMPARE=' + ';'.join(entries))
@@ -94,7 +97,7 @@ def fingerprints(folder, backend, batch, baseline, configs, exe):
             code = (folder / 'primary.text').read_bytes()
         if not code:
             raise ValueError(f'No code fingerprint for {entry}')
-        yield dict(backend=backend, batch=batch, executable_sha256=exe, source_sha256=digest(ROOT/'levenshtein.cpp'),
+        yield dict(backend=backend, batch=batch, executable_sha256=exe, source_sha256=digest(source(ROOT, configs.get(key, {}))),
                    config_id=key, arch=arch, toolchain=version[-1 if cuda else 0],
                    region='kernel' if cuda else 'primary_text', code_bytes=len(code), code_sha256=sha256(code).hexdigest())
 
@@ -139,6 +142,14 @@ def throttles():
     return -1
 
 
+def sources(configs):
+    """Reject reuse after any compared implementation or the timing driver changes."""
+    paths = {source(ROOT, f) for f in configs.values()}
+    paths.update(ROOT / p for p in ('levenshtein.cpp', 'bench/compare.cpp', 'bench/list.hpp',
+                                    'bench/compare.cmake', 'CMakeLists.txt', 'experiments/entries.cmake'))
+    return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths)}
+
+
 def measure(args, compiled):
     files = {digest(p): p for p in args.input}
     cpus = list(map(int, args.cpus.split(',')))
@@ -163,7 +174,7 @@ def measure(args, compiled):
             info = json.loads((folder / 'batch.json').read_text())
             mapping = {'final': base, 'final-control': base, **{'v'+k: k for k in configs}}
             if (info['entries'] != list(mapping) or info['sha256'] != digest(exe)
-                    or info['baseline'] != base or info['source'] != digest(ROOT / 'levenshtein.cpp')):
+                    or info['baseline'] != base or info['sources'] != sources(configs)):
                 raise ValueError('Batch or binary changed since build')
             for name, (sha, repeats, workers) in cases.items():
                 if sha not in files or (workers and int(workers) != len(cpus)):
@@ -202,7 +213,7 @@ def execute(args):
             folder = args.out / str(i)
             sha = build(args, folder, configs)
             builds.extend(fingerprints(folder, args.backend, i, base, configs, sha))
-            meta = dict(baseline=base, source=digest(ROOT / 'levenshtein.cpp'), sha256=sha,
+            meta = dict(baseline=base, sources=sources(configs), sha256=sha,
                         entries=['final', 'final-control'] + ['v'+k for k in configs])
             (folder / 'batch.json').write_text(json.dumps(meta))
         write(args.out / 'builds.tsv', builds)

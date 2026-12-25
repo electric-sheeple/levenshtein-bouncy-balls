@@ -12,6 +12,13 @@ CPU = ('LEV_CPU_PACKS', 'LEV_CPU_TEXTS', 'LEV_CPU_SORT_SHORT', 'LEV_CPU_TRIM')
 PROFILE = 'LEV_GPU_PROFILE'
 SPLIT = 'LEV_HYBRID_MIN_WORDS'
 RESULTS = Path('results/single-source')
+SPECIALISTS = {'multicore': 'multicore.cpp', 'route-a1': 'route_a1.cpp', 'route-a2': 'route_a2.cpp'}
+
+
+def source(root, flags):
+    if 'ENTRY' in flags:
+        return root / 'experiments' / SPECIALISTS[flags['ENTRY']]
+    return root / 'levenshtein.cpp'
 
 
 def rows(path):
@@ -55,6 +62,16 @@ def resolve(spec, backend, request):
     defaults, profiles, gpu = spec
     if backend not in ('serial', 'omp', 'cuda', 'hybrid'):
         raise NotImplementedError('backend outside pilot')
+    if 'ENTRY' in request:
+        entry = request['ENTRY']
+        if len(request) != 1:
+            raise ValueError('ENTRY is a fixed comparison, not a tuning axis')
+        if entry != 'final':
+            if (backend == 'hybrid' or entry not in SPECIALISTS
+                    or (entry == 'route-a2') != (backend == 'cuda')):
+                raise NotImplementedError(f'No specialist {entry} on {backend}')
+            return dict(ENTRY=entry)
+        request = {}
     settings = {}
     if backend in ('serial', 'omp', 'hybrid'):
         settings.update({k: request.get(k, defaults[k]) for k in CPU})
@@ -128,6 +145,8 @@ def workload(root, name):
 
 def context(backend, settings, case, workers):
     """Conservative: absence from inactive does NOT establish a path ran."""
+    if 'ENTRY' in settings:
+        return settings['ENTRY'], ''
     words, longs = int(case['words']), int(case['over64'])
     inactive = []
     route = backend
@@ -164,7 +183,7 @@ def plan(root, cases, workers=None, processes=1, path=None):
     if len({c['input'] for c in cases}) != len(cases):
         raise ValueError('Input names must be distinct')
     spec = cmake(root)
-    source = digest(root / 'levenshtein.cpp')
+    default_sha = digest(root / 'levenshtein.cpp')
     configs, requests = {}, []
 
     def register(backend, settings):
@@ -177,7 +196,7 @@ def plan(root, cases, workers=None, processes=1, path=None):
     for scan, backend, flags in scans(path or root / RESULTS / 'retest.tsv'):
         team = 1 if backend == 'serial' else None if backend == 'cuda' else workers
         row = dict(scan=scan, backend=backend, requested=json.dumps(flags, sort_keys=True, separators=(',', ':')),
-                   workers=team, source_sha256=source, baseline_id='', config_id='', legality='legal',
+                   workers=team, source_sha256=default_sha, baseline_id='', config_id='', legality='legal',
                    reason='', route='', inactive_axes='', processes=processes, runs=3, trials=51,
                    scope='call', observation='unmeasured')
         try:
@@ -186,6 +205,8 @@ def plan(root, cases, workers=None, processes=1, path=None):
             row.update(legality='invalid' if isinstance(err, ValueError) else 'unsupported',
                        reason=str(err), processes=0)
         else:
+            if 'ENTRY' in settings:
+                row['source_sha256'] = digest(source(root, settings))
             row['baseline_id'] = register(backend, resolve(spec, backend, {}))
             row['config_id'] = register(backend, settings)
         for case in cases:
@@ -195,15 +216,18 @@ def plan(root, cases, workers=None, processes=1, path=None):
                                  input_sha256=case['sha256'], **row))
     if not requests:
         raise ValueError('No requests')
-    axes = (*CPU, *spec[2], SPLIT)
+    axes = ('ENTRY', *CPU, *spec[2], SPLIT)
     return [dict(config_id=key, backend=entry['backend'], **{k: entry.get(k) for k in axes})
             for key, entry in configs.items()], requests
 
 
 def write(out, records):
     fields = dict.fromkeys(k for row in records for k in row)
+    # Avoid a trailing tab on rows with an empty last field (e.g. CPU configs).
+    last = next(reversed(fields), None)
+    quote = csv.QUOTE_ALL if any(r.get(last) in ('', None) for r in records) else csv.QUOTE_MINIMAL
     with out.open('x', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=list(fields), delimiter='\t', lineterminator='\n')
+        writer = csv.DictWriter(f, fieldnames=list(fields), delimiter='\t', lineterminator='\n', quoting=quote)
         writer.writeheader()
         writer.writerows(records)
 

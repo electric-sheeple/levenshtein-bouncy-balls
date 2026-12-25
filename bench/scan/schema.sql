@@ -10,7 +10,7 @@ CREATE TABLE inputs (
     PRIMARY KEY (input, sha256)
 );
 CREATE TABLE configs (
-    config_id text PRIMARY KEY, backend text NOT NULL,
+    config_id text PRIMARY KEY, backend text NOT NULL, entry text,
     lev_cpu_packs integer, lev_cpu_texts text, lev_cpu_sort_short text, lev_cpu_trim text,
     lev_gpu_order text, lev_gpu_pairing text, lev_gpu_short_unroll integer,
     lev_gpu_wave_unroll integer, lev_gpu_tail_unroll integer, lev_gpu_delay integer,
@@ -80,3 +80,13 @@ JOIN paired d USING (system, backend, batch, executable_sha256, compiler, affini
 JOIN paired c USING (system, backend, batch, executable_sha256, compiler, affinity, input,
                       input_sha256, transform, process, scope, status)
 WHERE b.entry_index = 1 AND d.entry_index = 2 AND c.entry_index > 2;
+
+-- Reverse the denominator for the portability question: how much slower
+-- is the common policy than each separately identified specialist?
+CREATE VIEW specialist_gaps AS
+SELECT system, backend, affinity, input, input_sha256, transform, process,
+       batch, executable_sha256, status, entry, baseline_us AS common_us,
+       median_us AS specialist_us, duplicate_pct,
+       100.0 * (baseline_us - median_us) / median_us AS gap_pct
+FROM effects JOIN configs USING (config_id, backend)
+WHERE entry IS NOT NULL;

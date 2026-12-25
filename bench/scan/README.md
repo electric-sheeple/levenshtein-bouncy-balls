@@ -64,3 +64,23 @@ python3 $s/load.py build/plan build/cpu --postgres | psql -X -d DB
   with `duplicate_pct` and inspect `status` before ranking. Noisy includes
   throttled or unknown quotas. A failed comparison is not a time of zero.
   Only use `--timing reserved` in a confirmed quiet window.
+
+## Comparing independent sources
+
+[The specialist scan](specialists.tsv) adds Route B and A1 on CPU, A2 on
+CUDA to the common default and its duplicate. `ENTRY` selects fixed sources;
+it cannot be crossed with tuning flags. A configuration with no entry is a
+policy for `levenshtein.cpp`. Each specialist has its own source hash and
+**no** single-source settings. Keep the comparison in one batch per backend.
+[Preflight and proposed protocol](../../results/single-source/i-preflight/).
+
+For independent lowercase inputs run:
+
+```sh
+python3 bench/scan/workloads.py --split train build/train
+python3 bench/scan/manifest.py build/train-plan --scans bench/scan/specialists.tsv \
+  --input third_party/languages/levenshtein/levenshtein-words.txt build/train/*.txt
+```
+
+The train and holdout seeds and byte hashes are pinned separately. Generate
+the latter with `--split holdout`; don't use their outcomes to select policies.

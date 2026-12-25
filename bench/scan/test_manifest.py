@@ -32,6 +32,19 @@ class Retests(unittest.TestCase):
         self.assertEqual(default['backend'], 'cuda')
         self.assertEqual(default['LEV_GPU_PADDING'], 'full')
 
+    def test_fixed_specialists(self):
+        configs, requests = plan(ROOT, [self.standard], path=Path(__file__).with_name('specialists.tsv'))
+        self.assertEqual(len(configs), 8)
+        self.assertEqual(len({r['source_sha256'] for r in requests}), 4)
+        for r in configs:
+            if r['ENTRY']:
+                self.assertFalse(any(v for k, v in r.items() if k.startswith('LEV_')))
+        for backend, entry in [('omp', 'route-a2'), ('cuda', 'multicore'), ('serial', 'unknown')]:
+            with self.assertRaises(NotImplementedError):
+                resolve(self.spec, backend, {'ENTRY': entry})
+        with self.assertRaises(ValueError):
+            resolve(self.spec, 'serial', {'ENTRY': 'route-a1', 'LEV_CPU_PACKS': '1'})
+
     def test_presets_are_not_axes(self):
         direct = resolve(self.spec, 'cuda', {PROFILE: 'e10'})
         overrides = resolve(self.spec, 'cuda', {'LEV_GPU_DELAY': '2', 'LEV_GPU_PADDING': 'active'})

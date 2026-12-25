@@ -22,6 +22,8 @@ def append(db, folder, table, offset=0):
         header = [x.lower() for x in next(data, [])]
         if table == 'inputs' and set(header) <= set(names) and len(set(header)) == len(header):
             names = header
+        if table == 'configs' and 'entry' not in header:  # pre-specialist manifests
+            names.remove('entry')
         if header != names:
             raise ValueError(f'Wrong header in {path}')
         bits = {'INTEGER': 31, 'BIGINT': 63}
@@ -73,25 +75,30 @@ def validate(db, builds, series):
     if len(set(cpus)) != len(cpus) or min(cpus) < 0 or (backend != 'omp' and len(cpus) != 1):
         raise ValueError('Invalid affinity')
     requests = db.execute("""SELECT config_id, baseline_id, source_sha256, input, input_sha256,
-                             processes, workers, runs, trials, scope FROM requests
-                             WHERE backend=? AND legality='legal' ORDER BY request_id""", (backend,))
-    keys, cases, cells, sources = {}, {}, set(), set()
-    for key, base, source, name, sha, repeats, workers, runs, trials, scope in requests:
-        if not key or not base or repeats < 1 or (runs, trials, scope) != (3, 51, 'call'):
+                             processes, workers, runs, trials, scope, entry, c.backend
+                             FROM requests r LEFT JOIN configs c USING (config_id)
+                             WHERE r.backend=? AND legality='legal' ORDER BY request_id""", (backend,))
+    sources, cases, cells, defaults, solver = {}, {}, set(), set(), set()
+    for key, base, source, name, sha, repeats, workers, runs, trials, scope, entry, mode in requests:
+        if mode != backend or not base or repeats < 1 or (runs, trials, scope) != (3, 51, 'call'):
             raise ValueError('Invalid request')
         if workers is not None and workers != len(cpus):
             raise ValueError('Worker count disagrees with affinity')
         if cases.setdefault(name, (sha, repeats)) != (sha, repeats):
             raise ValueError('Inconsistent input or process count')
-        keys[key] = None
+        if sources.setdefault(key, source) != source:
+            raise ValueError('Inconsistent source')
         cells.add((key, name))
-        sources.add((base, source))
-    if len(sources) != 1 or len(cells) != len(cases) * len(keys):
+        defaults.add(base)
+        if not entry:
+            solver.add(source)
+    if len(defaults) != 1 or len(solver) != 1 or len(cells) != len(cases) * len(sources):
         raise ValueError('Inconsistent or sparse requests')
-    (base, source), = sources
+    base, = defaults
+    sources[base], = solver
 
     # As in run.batches, independently of the current checkout's defaults or solver SHA.
-    keys = [k for k in keys if k != base]
+    keys = [k for k in sources if k != base]
     batches = {i // 7 + 1: [base, base, *keys[i:i+7]] for i in range(0, max(1, len(keys)), 7)}
     binaries = {}
     seen = {(b['batch'], b['config_id']) for b in builds}
@@ -99,7 +106,7 @@ def validate(db, builds, series):
         raise ValueError('Incomplete builds')
     for b in builds:
         batch, exe = b['batch'], b['executable_sha256']
-        if (b['backend'] != backend or b['source_sha256'] != source or batch not in batches
+        if (b['backend'] != backend or b['source_sha256'] != sources.get(b['config_id']) or batch not in batches
                 or b['config_id'] not in batches[batch] or binaries.setdefault(batch, exe) != exe):
             raise ValueError('Unexpected build for this manifest')
 

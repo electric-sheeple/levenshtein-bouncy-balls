@@ -1,0 +1,4 @@
+scan	backend	setting	values
+specialists	serial	ENTRY	final,multicore,route-a1
+specialists	omp	ENTRY	final,multicore,route-a1
+specialists	cuda	ENTRY	final,route-a2
