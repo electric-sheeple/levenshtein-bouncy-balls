@@ -64,6 +64,24 @@ class Import(unittest.TestCase):
         self.assertEqual(db.execute('SELECT DISTINCT baseline_us,duplicate_us,median_us FROM effects '
                                     'WHERE entry_index=3').fetchall(), [(227, 228, 229)])
 
+    def test_quality_keeps_bad_rounds_and_reversals(self):
+        db = load(self.plan, [self.result])
+        self.addCleanup(db.close)
+        query = """SELECT processes, noisy, reserved_processes, round_order,
+                          worst_duplicate_pct, candidate_span_pct
+                   FROM comparison_checks WHERE input='a' AND transform='words' AND config_id=?"""
+        def check():
+            return db.execute(query, (self.keys[1],)).fetchone()
+        self.assertEqual(check()[:4], (2, 1, 1, 'overlap'))
+        self.assertAlmostEqual(check()[4], 100/227)
+        self.assertAlmostEqual(check()[5], 20000/229)
+        update = """UPDATE samples SET us=? WHERE series_id IN
+                    (SELECT series_id FROM series WHERE entry_index=3 AND process=?)"""
+        db.executemany(update, [(10, 1), (10, 2)])
+        self.assertEqual(check()[3], 'faster')
+        db.execute(update, (500, 2))
+        self.assertEqual(check()[3], 'inconsistent')
+
     def test_receipt(self):
         samples = self.result / 'samples.tsv'
         samples.write_text(samples.read_text().replace('\t102\n', '\t999\n', 1))

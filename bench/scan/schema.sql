@@ -61,8 +61,12 @@ SELECT series_id, round, us AS round_us FROM (
 ) AS ranked WHERE n = 51 AND trial_rank = 26;
 
 CREATE VIEW medians AS
-SELECT s.*, r.round_us AS median_us FROM series s JOIN (
+SELECT s.*, r.round_us AS median_us, r.low_us, r.high_us,
+       100.0 * (r.high_us - r.low_us) / r.round_us AS round_span_pct
+FROM series s JOIN (
     SELECT rounds.*, row_number() OVER (PARTITION BY series_id ORDER BY round_us) AS round_rank,
+           min(round_us) OVER (PARTITION BY series_id) AS low_us,
+           max(round_us) OVER (PARTITION BY series_id) AS high_us,
            count(*) OVER (PARTITION BY series_id) AS n
     FROM rounds
 ) AS r USING (series_id) WHERE n = 3 AND round_rank = 2;
@@ -72,6 +76,10 @@ CREATE VIEW effects AS
 WITH paired AS MATERIALIZED (SELECT * FROM medians)
 SELECT c.*, b.config_id AS baseline_id, b.series_id AS baseline_series_id,
        d.series_id AS duplicate_series_id, b.median_us AS baseline_us, d.median_us AS duplicate_us,
+       b.round_span_pct AS baseline_span_pct, d.round_span_pct AS duplicate_span_pct,
+       CASE WHEN c.high_us < b.low_us AND c.high_us < d.low_us THEN 'faster'
+            WHEN c.low_us > b.high_us AND c.low_us > d.high_us THEN 'slower'
+            ELSE 'overlap' END AS round_order,
        100.0 * (c.median_us - b.median_us) / b.median_us AS change_pct,
        100.0 * (d.median_us - b.median_us) / b.median_us AS duplicate_pct
 FROM paired b
@@ -80,6 +88,23 @@ JOIN paired d USING (system, backend, batch, executable_sha256, compiler, affini
 JOIN paired c USING (system, backend, batch, executable_sha256, compiler, affinity, input,
                       input_sha256, transform, process, scope, status)
 WHERE b.entry_index = 1 AND d.entry_index = 2 AND c.entry_index > 2;
+
+-- A zero throttle count is not evidence that the system was quiet. Preserve
+-- extrema and flag reversals instead of averaging across processes.
+CREATE VIEW comparison_checks AS
+SELECT system, backend, affinity, batch, executable_sha256, compiler,
+       input, input_sha256, transform, scope, baseline_id, config_id,
+       count(*) AS processes, sum(CASE WHEN status='noisy' THEN 1 ELSE 0 END) AS noisy,
+       sum(CASE WHEN status='reserved' THEN 1 ELSE 0 END) AS reserved_processes,
+       min(change_pct) AS min_change_pct, max(change_pct) AS max_change_pct,
+       max(abs(duplicate_pct)) AS worst_duplicate_pct,
+       max(baseline_span_pct) AS baseline_span_pct, max(duplicate_span_pct) AS duplicate_span_pct,
+       max(round_span_pct) AS candidate_span_pct,
+       CASE WHEN count(DISTINCT round_order) = 1 THEN min(round_order)
+            ELSE 'inconsistent' END AS round_order
+FROM effects
+GROUP BY system, backend, affinity, batch, executable_sha256, compiler,
+         input, input_sha256, transform, scope, baseline_id, config_id;
 
 -- Reverse the denominator for the portability question: how much slower
 -- is the common policy than each separately identified specialist?

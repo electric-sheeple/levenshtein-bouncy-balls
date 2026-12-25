@@ -66,6 +66,24 @@ python3 $s/load.py build/plan build/cpu --postgres | psql -X -d DB
   throttled or unknown quotas. A failed comparison is not a time of zero.
   Only use `--timing reserved` in a confirmed quiet window.
 
+## Check the controls before choosing a policy
+
+Use `comparison_checks` for repeated processes of one matched comparison.
+`noisy` counts processes with throttled or unknown quotas; zero does **not**
+mean quiet. Look at the worst absolute duplicate difference and the worst
+range of the three round medians as a percentage of their median, for
+**each** entry. `round_order='faster'` means the candidate's slowest round
+beat both controls' fastest rounds within every process. `slower` is the
+reverse; `overlap` and `inconsistent` retain ambiguity. This is descriptive,
+not a significance test or an automatic ranking. No thresholds remove rows.
+
+```sql
+SELECT system, input, transform, config_id, processes, noisy, reserved_processes,
+       worst_duplicate_pct, baseline_span_pct, duplicate_span_pct,
+       candidate_span_pct, min_change_pct, max_change_pct, round_order
+FROM comparison_checks ORDER BY worst_duplicate_pct DESC;
+```
+
 ## Comparing independent sources
 
 [The specialist scan](specialists.tsv) adds Route B and A1 on CPU, A2 on
