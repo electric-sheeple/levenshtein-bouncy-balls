@@ -6,8 +6,9 @@ the Cartesian product of the comma-separated values, passing each
 Keep unrelated settings at their defaults. The evidence column points to the
 development measurements that motivated a scan, not coverage of every cell.
 Include the standard list and independent short words, varying worker counts
-on CPU. See [CPU interactions](e8/cross-device.md) and
-[GPU interactions and SQL import](e9/) for the original observations.
+on CPU. See [CPU interactions](e8/cross-device.md),
+[GPU traversal](e9/) and [GPU stage delay and padding](e10/) for
+the original observations and SQL import.
 
 [How much time does each device-specific optimization save?](frontier/) D3 tests 36 changes
 and combinations against the same source, including inputs where the trade-off reverses.

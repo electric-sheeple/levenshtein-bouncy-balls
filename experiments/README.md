@@ -100,7 +100,7 @@ the profile. Use fresh build directories to avoid stale cache overrides.
 
 For example, `-DLEV_GPU_PROFILE=e8 -DLEV_GPU_PAIRING=off` isolates the
 pairing change. Compare `-DLEV_COMPARE='gpu-e8;gpu-e9;gpu-e10;final'` and
-`-DLEV_GPU_DELAY=2` to separate E10's delay change from its padding change.
+`-DLEV_GPU_DELAY=2` to separate [E10's delay change from its padding change](../results/single-source/e10/).
 For hybrid, the CPU determines ownership and initial rank;
 the GPU can reverse its own short band, not re-sort the CPU's records.
 See the [measured choices and retest cases](../results/single-source/e9/#tuning-the-current-solver).

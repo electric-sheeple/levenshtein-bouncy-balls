@@ -13,3 +13,6 @@ gpu-clock	cuda	LEV_GPU_WAVE_UNROLL	24,32	e9/sweep.tsv
 gpu-clock	cuda	LEV_GPU_TAIL_UNROLL	4,32	e9/sweep.tsv
 hybrid-split	hybrid	LEV_HYBRID_MIN_WORDS	0,73,145,65536	../hybrid/three-way.tsv
 hybrid-split	hybrid	LEV_GPU_PROFILE	e8,e9	e9/standard.tsv
+gpu-stage	cuda	LEV_GPU_PROFILE	e8,e9	e10/series.tsv
+gpu-stage	cuda	LEV_GPU_DELAY	1,2,3,4	e10/series.tsv
+gpu-stage	cuda	LEV_GPU_PADDING	full,active	e10/series.tsv

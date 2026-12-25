@@ -79,7 +79,8 @@ SELECT variant,
        CASE lane_pairing WHEN 'equal_stride32' THEN 'equal_stride'
             ELSE lane_pairing END AS lev_gpu_pairing,
        short_unroll AS lev_gpu_short_unroll, wave_unroll AS lev_gpu_wave_unroll,
-       tail_unroll AS lev_gpu_tail_unroll
+       tail_unroll AS lev_gpu_tail_unroll,
+       1 AS lev_gpu_delay, 'full' AS lev_gpu_padding
 FROM variants
 WHERE mixed_split IN ('length_sort', 'stable_partition')
   AND outer_unroll = 'auto' AND upload_order = 'traversal';
