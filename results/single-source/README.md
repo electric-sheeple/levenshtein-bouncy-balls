@@ -10,6 +10,11 @@ on CPU. See [CPU interactions](e8/cross-device.md),
 [GPU traversal](e9/) and [GPU stage delay and padding](e10/) for
 the original observations and SQL import.
 
+For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
+execute short pairing. Keep compiler version and kernel fingerprints with
+these [compiler-quirk contrasts](e10/#compiler-quirk-or-algorithmic-cost);
+don't pool them with the runtime cost of pairing on short words.
+
 [How much time does each device-specific optimization save?](frontier/) D3 tests 36 changes
 and combinations against the same source, including inputs where the trade-off reverses.
 
