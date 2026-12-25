@@ -73,6 +73,36 @@ The `order` study on the same 256 random words, with unrolling held fixed:
   `.text` hashes matched E8 on all six builds; CPUs were not re-timed.
   CUDA hashes cover kernel instruction bytes, not host code.
 
+## Import the measurements
+
+The source of record is **plain TSV**. [Samples](samples.tsv) contains all
+234,405 individual sweep timings, with trial and execution position.
+[Series](series.tsv) maps each local ID to its study, system, input, variant
+and control flag. The stock driver recorded run medians only. No database
+file is required in the checkout.
+
+```sh
+cd results/single-source/e9
+python3 load.py                       # verify keys, trials and all sweep medians
+python3 load.py /path/to/new.sqlite   # optionally save the verified database
+psql -X -d DB -f import.sql           # alternatively create the e9 schema in PostgreSQL
+```
+
+Both use [the same schema](schema.sql). For example, to see the interaction
+between order and pairing (omit the `e9.` prefix on SQLite):
+
+```sql
+SELECT system, input, short_only_order, lane_pairing, median_us, speedup
+FROM e9.choices
+WHERE study = 'order' AND input IN ('n256', 'w256') AND control = 0
+  AND variant IN ('e8', 'rev', 'solo', 'allshort')
+ORDER BY system, input, median_us;
+```
+
+`calls` restores the full keys on each timing. `speedups` uses E8 in the
+same measurement batch as the reference (speedup =
+E8 time / candidate time). `choices` adds workload, configuration and build.
+
 ## Replay the matched pair
 
 With the experimental commits and dependencies available, from the repo root:
