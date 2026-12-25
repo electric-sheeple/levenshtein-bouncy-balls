@@ -29,6 +29,8 @@ On GB10 with native capacity and adaptive jobs, sorting 1,024 random words
 cost 4.5% serial and **571%** on ten cores. The [job census](census.tsv)
 shows 151 → 129 jobs and 104,128 → 112,384 pack-bytes. Look beyond the
 operation count: [output stores](locality/) still target the caller's original order.
+The [first long word](prefix/) also changes the job budget.
+[Crossing both decisions](bounded/) reverses the x86 order result on 256 words.
 
 ## GPU: is the difference from using the path or compiling it?
 

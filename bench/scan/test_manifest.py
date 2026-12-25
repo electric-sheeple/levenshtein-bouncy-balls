@@ -15,10 +15,10 @@ class Retests(unittest.TestCase):
 
     def test_existing_scans(self):
         configs, requests = plan(ROOT, [self.standard], workers=16, processes=2)
-        self.assertEqual(len(requests), 102)
+        self.assertEqual(len(requests), 106)
         ids = {r['config_id'] for r in requests}
         self.assertEqual(Counter(r['backend'] for r in configs if r['config_id'] in ids),
-                         {'serial': 2, 'omp': 33, 'cuda': 48, 'hybrid': 8})
+                         {'serial': 2, 'omp': 37, 'cuda': 48, 'hybrid': 8})
         self.assertEqual({r['config_id'] for r in configs}, ids | {r['baseline_id'] for r in requests})
         for row in requests:
             self.assertEqual(row['legality'], 'legal')
@@ -69,6 +69,11 @@ class Retests(unittest.TestCase):
         self.assertNotIn('LEV_CPU_TEXTS', context('omp', settings, short, 16)[1])
         prefix = resolve(self.spec, 'omp', {'LEV_CPU_SORT_SHORT': 'prefix'})
         self.assertNotIn('LEV_CPU_SORT_SHORT', context('omp', prefix, self.standard, 16)[1])
+        self.assertNotIn('LEV_CPU_SORT_SHORT', context('omp', prefix, workload(ROOT, 'long9'), 16)[1])
+        bounded = resolve(self.spec, 'omp', {'LEV_CPU_TEXTS': 'bounded'})
+        for n in (31, 32):
+            mixed = dict(words=n+1, over64=1, runs=0)
+            self.assertEqual('LEV_CPU_TEXTS' in context('omp', bounded, mixed, 16)[1], n == 31)
         _, requests = plan(ROOT, [workload(ROOT, 'long9')])
         codegen = [r for r in requests if r['scan'] == 'gpu-codegen']
         self.assertEqual(len(codegen), 4)

@@ -1054,11 +1054,13 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
 
     // A full short triangle can fill a single SIMD strip. Split its texts
     // independently of the slots. Aim for 16–32 texts per job to amortize
-    // rebuilding the masks; mixed and hybrid bands retain the byte budget.
+    // rebuilding the masks. In mixed and hybrid bands keep the byte budget;
+    // bounded (-2) also caps the short strips by rows, whichever comes first.
+    const bool bounded = plan.texts == -2 && work.strips.first;
     Size rows = 0;
-    if (!work.strips.first && concurrency > 1) {
+    if ((!work.strips.first || bounded) && concurrency > 1) {
         if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
-        else if (texts.size() >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
+        else if ((bounded ? work.strips.width() : texts.size()) >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
@@ -1073,8 +1075,11 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         for (Words batch = axis; !batch.empty();) {
             Size n = 1, bytes = batch.front().length;
             if (!tile.height) n = std::min<Size>(batch.size(), by_run ? 3 : 4);
-            else if (tile.height == 1 && rows) n = std::min(batch.size(), rows);
-            else while (n < batch.size() && bytes + batch[n].length <= budget) bytes += batch[n++].length;
+            else if (tile.height == 1 && rows && !bounded) n = std::min(batch.size(), rows);
+            else {
+                const Size end = bounded && tile.height == 1 && rows ? std::min(batch.size(), rows) : batch.size();
+                while (n < end && bytes + batch[n].length <= budget) bytes += batch[n++].length;
+            }
             if (tile.height == 1 && n == 1) n = Texts{batch}.streams(tile.slots, lanes);
             axis = batch.first(n);
             tiles.push_back(tile);

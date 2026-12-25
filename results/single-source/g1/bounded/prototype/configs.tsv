@@ -1,0 +1,5 @@
+"config_id"	"backend"	"ENTRY"	"LEV_CPU_PACKS"	"LEV_CPU_TEXTS"	"LEV_CPU_SORT_SHORT"	"LEV_CPU_TRIM"	"LEV_GPU_ORDER"	"LEV_GPU_PAIRING"	"LEV_GPU_SHORT_UNROLL"	"LEV_GPU_WAVE_UNROLL"	"LEV_GPU_TAIL_UNROLL"	"LEV_GPU_DELAY"	"LEV_GPU_PADDING"	"LEV_HYBRID_MIN_WORDS"
+"e21219b8fafa7c65"	"omp"	""	"0"	"auto"	"OFF"	"ON"	""	""	""	""	""	""	""	""
+"60997706438d0e4f"	"omp"	""	"0"	"bounded"	"OFF"	"ON"	""	""	""	""	""	""	""	""
+"29721fcfd5fa35ba"	"omp"	""	"0"	"auto"	"prefix"	"ON"	""	""	""	""	""	""	""	""
+"4e2f7c63af4cde56"	"omp"	""	"0"	"bounded"	"prefix"	"ON"	""	""	""	""	""	""	""	""

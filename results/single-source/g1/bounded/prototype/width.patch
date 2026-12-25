@@ -1,0 +1,5 @@
+--- a/levenshtein.cpp
++++ b/levenshtein.cpp
+@@ -1063 +1063 @@
+-        else if ((bounded ? work.strips.width() : texts.size()) >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
++        else if (work.strips.width() >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});

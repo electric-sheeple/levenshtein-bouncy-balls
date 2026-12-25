@@ -65,7 +65,7 @@ record the combinations to revisit on the final code.
 | CMake option | Meaning | Default |
 | --- | --- | --- |
 | `LEV_CPU_PACKS` | SIMD packs per short tile, 1–8; 0 uses the width heuristic | 0 |
-| `LEV_CPU_TEXTS` | Texts per job in a full short triangle on a team: 2–65536, 0 for byte budgets, `auto` for adaptive splitting | auto |
+| `LEV_CPU_TEXTS` | Texts per job in a full short triangle on a team: 2–65536, 0 for byte budgets, `auto` for adaptive splitting, `bounded` to also cap mixed strips | auto |
 | `LEV_CPU_SORT_SHORT` | Sort the short suffix on mixed lists only (`OFF`), always (`ON`), or never (`prefix`) | OFF |
 | `LEV_CPU_TRIM` | Skip patterns already below the diagonal of a batch | ON |
 
@@ -77,6 +77,8 @@ use `-DLEV_CPU_PACKS=2`. These settings also apply to hybrid's CPU half.
 The long prefix stays sorted. [Prefix-only ranking](../results/single-source/g1/prefix/)
 preserves the short order after peeling runs, before first-fit packing.
 In a hybrid it can also change which words each device handles.
+[Bounded jobs](../results/single-source/g1/bounded/) keep the byte budget
+and apply the adaptive row limit when at least 32 short words remain.
 
 ### GPU traversal
 

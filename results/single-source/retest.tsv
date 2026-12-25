@@ -24,3 +24,4 @@ gpu-fixed-layout	cuda	LEV_GPU_DELAY	1,2	e11/grid.tsv
 cpu-prefix	serial	LEV_CPU_SORT_SHORT	OFF,prefix	g1/prefix
 cpu-prefix	omp	LEV_CPU_SORT_SHORT	OFF,prefix	g1/prefix
 cpu-prefix	omp	LEV_CPU_PACKS	0,1	g1/prefix
+cpu-prefix	omp	LEV_CPU_TEXTS	auto,bounded	g1/bounded

@@ -1,7 +1,7 @@
 decision	binding	control	domain	condition	evidence
 pair ownership	input	derived	columns+strips	nonuniform CPU or full GPU ranked list; split at 64 bytes	e-series
 tile capacity	build	LEV_CPU_PACKS	0..8	0 selects 4 packs on two-lane CPU else 8; short strips only	e8
-team granularity	build	LEV_CPU_TEXTS	auto,0,2..65536	short-only ranked CPU with >1 worker; auto adapts at 32 words	e8
+team granularity	build	LEV_CPU_TEXTS	auto,0,2..65536,bounded	CPU teams; auto adapts at 32 short-only words, bounded also caps mixed strips at 32+ short words	e8,g1/bounded
 short order	build	LEV_CPU_SORT_SHORT	OFF,ON,prefix	short suffix after run peeling; OFF sorts only on mixed lists, ON always, prefix never	e8,g1/prefix
 diagonal trim	build	LEV_CPU_TRIM	OFF,ON	short CPU batches	e8
 work assignment	launch	OMP_NUM_THREADS	1..available	team size and ordered places; serial is a distinct build	e8

@@ -59,7 +59,7 @@ def build(args, folder, configs):
         name = 'v' + key
         path = source(ROOT, flags)
         if 'ENTRY' not in flags:
-            macros = {'auto': '-1', 'OFF': '0', 'ON': '1', 'prefix': '2'}
+            macros = {'auto': '-1', 'bounded': '-2', 'OFF': '0', 'ON': '1', 'prefix': '2'}
             prefix = ''.join(f'#define {k} {macros.get(v, v)}\n' for k, v in flags.items())
             copy = folder / (name + '.cpp')
             copy.write_bytes(prefix.encode() + path.read_bytes())

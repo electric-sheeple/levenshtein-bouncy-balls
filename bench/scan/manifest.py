@@ -79,7 +79,7 @@ def resolve(spec, backend, request):
         if not re.fullmatch('[0-8]', settings[CPU[0]]):
             raise ValueError(CPU[0])
         texts = settings[CPU[1]]
-        if texts != 'auto' and (not re.fullmatch('0|[2-9]|[1-9][0-9]+', texts) or int(texts) > 65536):
+        if texts not in ('auto', 'bounded') and (not re.fullmatch('0|[2-9]|[1-9][0-9]+', texts) or int(texts) > 65536):
             raise ValueError(CPU[1])
         if settings[CPU[2]] not in ('OFF', 'ON', 'prefix'):
             raise ValueError(CPU[2])
@@ -156,10 +156,14 @@ def context(backend, settings, case, workers):
         if workers == 1 or backend == 'serial':
             inactive.append(CPU[1])
         # Every uniform word is peeled first. Bound nonuniform long count from below.
-        max_long_runs = int(case.get('runs', words)) - int(case.get('uniform_short', 0))
-        if longs == words or longs > max_long_runs:
+        short_runs = int(case.get('uniform_short', 0))
+        max_long_runs = int(case.get('runs', words)) - short_runs
+        # A mixed band can use bounded splitting from 32 ranked short words.
+        if words - longs - short_runs < 32 and (longs == words or longs > max_long_runs):
             inactive.append(CPU[1])
-        if words - longs < 2:
+        # With even one ranked long word, prefix can still partition an
+        # otherwise all-long list. Don't mark it as a dead-code control.
+        if not longs and words - short_runs < 2:
             inactive.append(CPU[2])
         if longs == words:
             inactive.extend((CPU[0], CPU[3]))

@@ -2,8 +2,8 @@
 
 Expand each scan in [retest.tsv](../../results/single-source/retest.tsv) separately.
 The original eight scans give 96 requests per input but 87 configurations.
-With the serial and team prefix tests: **102 requests, 91 configurations**
-(2 serial, 33 OpenMP, 48 CUDA, 8 hybrid). The catalog also includes any baseline outside
+With the serial and team prefix tests: **106 requests, 95 configurations**
+(2 serial, 37 OpenMP, 48 CUDA, 8 hybrid). The catalog also includes any baseline outside
 the requested set (here the unsplit hybrid). A request preserves the preset and reason (scan);
 a configuration expands overrides and defaults. Neither is a binary or a timing.
 See the [decisions](../../results/single-source/f/decisions.tsv).
