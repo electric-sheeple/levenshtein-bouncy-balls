@@ -82,8 +82,9 @@ In the CUDA example above, try
 The first four entries cross traversal with pairing. Fixed entries do **not**
 inherit overrides for `final`. Without a list this checks all selected plans.
 
-Set `-DLEV_GPU_PROFILE=e8` for the previous plan, or `e9` (default) for
-the new one. Other starting profiles: `rev`, `solo`, `allshort`, `guard`,
+Set `-DLEV_GPU_PROFILE=e8` for the length-sorted plan, `e9` (default) for
+reversed short strips, or `e10` to also use a two-tick delay and active
+padding. Other starting profiles: `rev`, `solo`, `allshort`, `guard`,
 `prefix`. Override any of these axes independently; an empty value inherits
 the profile. Use fresh build directories to avoid stale cache overrides.
 
@@ -94,9 +95,13 @@ the profile. Use fresh build directories to avoid stale cache overrides.
 | `LEV_GPU_SHORT_UNROLL` | Short-row loop, 1–64 | 2 | 4 |
 | `LEV_GPU_WAVE_UNROLL` | Full cooperative group, 1–64 | 32 | 32 |
 | `LEV_GPU_TAIL_UNROLL` | Predicated drain, 1–64 | 32 | 4 |
+| `LEV_GPU_DELAY` | Ticks between successive warp stages, 1–4 | 1 | 1 |
+| `LEV_GPU_PADDING` | Zero gap between texts: `full` warp lag budget or `active` stage lag | full | full |
 
 For example, `-DLEV_GPU_PROFILE=e8 -DLEV_GPU_PAIRING=off` isolates the
-pairing change. For hybrid, the CPU determines ownership and initial rank;
+pairing change. Compare `-DLEV_COMPARE='gpu-e8;gpu-e9;gpu-e10;final'` and
+`-DLEV_GPU_DELAY=2` to separate E10's delay change from its padding change.
+For hybrid, the CPU determines ownership and initial rank;
 the GPU can reverse its own short band, not re-sort the CPU's records.
 See the [measured choices and retest cases](../results/single-source/e9/#tuning-the-current-solver).
 

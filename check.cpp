@@ -84,6 +84,12 @@ void check_boundaries() {
     check({"", "", "a", "a", "aaa", "b", "bb"});
     check({"", "kitten", "", "sitting", "kitten", "ab", "ba", "aa", "a", "aaaaa", "\xff\x80", "\xff\xff"});
 
+    // Tight inter-word padding with a mostly empty warp. A lane can
+    // read up to 124 bytes before its text even on a two-word list.
+    const auto first_long = std::string(64, 'a') + "b";
+    check({first_long, "ab"});
+    check({"ba", first_long});
+
     // Both sides of the uniform row limit. Count high bytes in a full SIMD
     // block and in the suffix, with runs on both sides of the text in the input.
     Words runs(63, "\xff\xff");

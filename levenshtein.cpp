@@ -150,13 +150,17 @@ struct WarpPlan {
     enum Order { length, short_only, reverse } order;
     enum Pairing { off, mixed_only, equal_stride } pairing;
     unsigned short_unroll, wave_unroll, tail_unroll;
+    Index delay;
+    enum Padding { full, active } padding;
 };
 #ifdef LEV_GPU_ORDER
 constexpr WarpPlan gpu{WarpPlan::LEV_GPU_ORDER, WarpPlan::LEV_GPU_PAIRING,
-                       LEV_GPU_SHORT_UNROLL, LEV_GPU_WAVE_UNROLL, LEV_GPU_TAIL_UNROLL};
+                       LEV_GPU_SHORT_UNROLL, LEV_GPU_WAVE_UNROLL, LEV_GPU_TAIL_UNROLL,
+                       LEV_GPU_DELAY, WarpPlan::LEV_GPU_PADDING};
 #else
-constexpr WarpPlan gpu{WarpPlan::reverse, WarpPlan::off, 4, 32, 4};
+constexpr WarpPlan gpu{WarpPlan::reverse, WarpPlan::off, 4, 32, 4, 1, WarpPlan::full};
 #endif
+static_assert(gpu.delay >= 1 && gpu.delay <= 4);
 
 struct Triangle {
     Index count;
@@ -526,7 +530,7 @@ struct Stripe {
     static_assert(!packed || (shape.blocks == 1 && stages == 1 && owners % V::width() == 0));
     static_assert(stages == 1 ? pace.delay == 0 : pace.delay > 0 && blocks > 0 && pace.bytes == 1);
     static_assert(pace.bytes && pace.unroll && pace.tail);
-    static_assert(local || (V::width() == 1 && owners == 1 && pace.delay == 1)); // One padded text per warp.
+    static_assert(local || (V::width() == 1 && owners == 1)); // One padded text per warp.
 
     std::conditional_t<blocks == 0, std::span<Column<V>>, std::array<Column<V>, blocks>> state;
     std::array<Carry<V>, pace.delay> tail{};
@@ -1028,7 +1032,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     // rebuilding the masks; mixed and hybrid bands retain the byte budget.
     Size rows = 0;
     if (!work.strips.first && concurrency > 1) {
-        if constexpr (plan.texts >= 0) rows = plan.texts;
+        if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
         else if (texts.size() >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
     std::vector<Tile> tiles;
@@ -1147,7 +1151,7 @@ struct Jobs {
         const Index rank = acc[layer::block].idx().x();
         constexpr Index lanes = lanes_of<ALPAKA_TYPEOF(acc)>;
         using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes},
-                            Schedule{.delay = 1, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
+                            Schedule{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
         const Band columns{covered, strips.first};
         PairRow arc;
         if (rank < columns.count()) arc = columns.at(rank);
@@ -1181,12 +1185,19 @@ struct Jobs {
 void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, Triangle result, auto launch) {
     static_assert(sizeof(Word) == 16 || host);
     const Size table = words.size_bytes(), count = pairs(result.count);
-    Size bytes = table + lanes, tall = 0;
+    // Even inactive lanes can read before the first byte. Keep the full
+    // leading guard. Between words only active stages need zeroes; the
+    // same gap covers the drain. Short-only lists need just a terminator.
+    const Index longest = words.front().length;
+    const Index guard = lanes * gpu.delay;
+    Index gap = guard;
+    if constexpr (gpu.padding == WarpPlan::active)
+        gap = work.strips.first ? std::min(lanes - 1, (longest - 1) / width) * gpu.delay : 1;
+    Size bytes = table + guard, tall = 0;
     for (const Word& word : words) {
-        bytes += Size{lanes} + word.length;
+        bytes += Size{gap} + word.length;
         tall += word.length > lanes * width;
     }
-    const Index longest = words.front().length;
     const Index shorts = work.strips.width();
     const Index blocks = work.columns.count() + (work.strips.first + 1) * shorts - (shorts != 0);
     // Keep the original seam indices unless the partner owns every multi-panel pair.
@@ -1199,12 +1210,12 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
     // strips the pattern now fixes the output row; text lanes walk along it.
     if (gpu.order == WarpPlan::reverse || (gpu.order == WarpPlan::short_only && !work.strips.first))
         std::ranges::reverse(work.strips.slice(words));
-    // Rebase the disposable records in place. Neighboring texts share a warp of padding.
-    Byte* pos = std::fill_n(packed.data() + table, lanes, Byte{});
+    // Rebase the disposable records in place.
+    Byte* pos = std::fill_n(packed.data() + table, guard, Byte{});
     for (Word& word : words) {
         Byte* end = std::copy_n(word.data, word.length, pos);
         word.data = copy.data() + (pos - packed.data());
-        pos = std::fill_n(end, lanes, Byte{});
+        pos = std::fill_n(end, gap, Byte{});
     }
     std::memcpy(packed.data(), words.data(), table);
     onHost::memcpy(queue, copy, packed, bytes);
