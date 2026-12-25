@@ -1,5 +1,22 @@
 # A scan is not a benchmark
 
+To query the [archived H studies](../../results/single-source/scans.tsv)
+as a single table, run from the repository root:
+
+```sh
+python3 bench/scan/catalog.py > comparisons.tsv
+python3 bench/scan/catalog.py --processes > effects.tsv
+```
+
+The first table adds settings, source-list properties and code fingerprints
+to `comparison_checks` (below); the second exports individual process
+contrasts with times. Both validate every raw file. Keep the study, role,
+build and control IDs: a diagnostic is not a deployable setting, and
+local series IDs only apply within their study. Neither export includes
+partial grids, nonstandard output contracts or older timing protocols.
+
+## Plan a scan
+
 Expand each scan in [retest.tsv](../../results/single-source/retest.tsv) separately.
 The original eight scans give 96 requests per input but 87 configurations.
 With the serial and team prefix tests: **106 requests, 95 configurations**

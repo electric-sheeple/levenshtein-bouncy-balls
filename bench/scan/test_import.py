@@ -1,9 +1,11 @@
 """Small synthetic complete scans, including a second batch, aliases and local series IDs."""
 import csv
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from catalog import export
 from load import load
 from manifest import plan, snapshot, write
 
@@ -63,6 +65,19 @@ class Import(unittest.TestCase):
         self.assertEqual(db.execute('SELECT count(*) FROM effects').fetchone()[0], 2*8*2*2*2)
         self.assertEqual(db.execute('SELECT DISTINCT baseline_us,duplicate_us,median_us FROM effects '
                                     'WHERE entry_index=3').fetchall(), [(227, 228, 229)])
+
+    def test_catalog(self):
+        index = self.plan / 'index.tsv'
+        write(index, [dict(study='.', role='diagnostic', question='test')])
+        for processes in (False, True):
+            out = StringIO()
+            export(index, out, processes)
+            data = list(csv.DictReader(out.getvalue().splitlines(), delimiter='\t'))
+            self.assertEqual(len(data), 64 if processes else 32)
+            self.assertEqual({r['role'] for r in data}, {'diagnostic'})
+            self.assertEqual({r['baseline_code_sha256'] for r in data}, {self.keys[0]})
+            self.assertEqual({r['lev_cpu_packs'] for r in data}, set('12345678'))
+            self.assertEqual('median_us' in data[0], processes)
 
     def test_quality_keeps_bad_rounds_and_reversals(self):
         db = load(self.plan, [self.result])

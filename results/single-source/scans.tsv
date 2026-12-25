@@ -1,0 +1,8 @@
+study	role	question
+g1/cpu	development	Tile capacity × short order × job size
+g1/gpu	development	Static short pairing and delay × upload spacing
+g1/binding	diagnostic	Short pairing bound at launch instead of compilation
+i-preflight	rehearsal	Common solver vs independent specialists
+g1/prefix	development	First nonuniform long word × short order
+g1/bounded/prototype	diagnostic	Equivalent strip width expression before restoring default CPU code
+g1/bounded	development	Short order × mixed job caps
