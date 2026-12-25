@@ -12,4 +12,6 @@ SET LOCAL search_path = e9;
 \copy standard FROM 'standard.tsv' WITH (FORMAT csv, HEADER, DELIMITER E'\t')
 \copy series FROM 'series.tsv' WITH (FORMAT csv, HEADER, DELIMITER E'\t')
 \copy samples FROM 'samples.tsv' WITH (FORMAT csv, HEADER, DELIMITER E'\t')
+-- Give the planner real cardinalities for joins through calls and choices.
+ANALYZE systems, inputs, variants, builds, sweep, standard, series, samples;
 COMMIT;
