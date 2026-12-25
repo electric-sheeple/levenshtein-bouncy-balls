@@ -84,3 +84,59 @@ GB10 from 34.94 to 33.52, TITAN from 41.41 to 40.47.
 kernel fingerprints. Their times on TITAN at 1,024 differ by about 6%,
 despite a stable duplicate of the default. Do not rank small differences
 there without testing the separately compiled entries.
+
+## CPU results · the last measurement can change the choice
+
+256 words with one 65-byte outlier. Choose using seed 1 and **time on
+seed 2** / choose using 2 and **time on 1**, µs per checked call.
+Numbers are observed costs of the chosen configurations, not model fits.
+
+| Team | Default | Singles (4) | Pairs (7) | Full (8) |
+|---|---:|---:|---:|---:|
+| Ryzen / 16 | 31.44 / 32.33 | 35.38 / 38.39 | 15.59 / 15.30 | **13.34 / 14.08** |
+| Ryzen / 15 | 31.44 / 32.22 | 35.85 / 35.64 | 15.54 / 15.58 | **13.71 / 14.45** |
+| GB10 / 10 big | 37.57 / 42.16 | 21.52 / 22.03 | 15.84 / 17.92 | **14.50 / 15.70** |
+| i9 / 15, unstable | 76.83 / 75.81 | 34.28 / 32.20 | 20.51 / 20.59 | 20.51 / 20.59 |
+
+* Singles chose one pack and bounded jobs on x86, prefix alone on GB10.
+  Pairs predicted all three switches on every team. Full kept prefix and
+  bounded jobs, but **restored native capacity on Ryzen and GB10**.
+  The winning corner was among the seven observations. The error was
+  trusting the *prediction* for the eighth. On Ryzen / 16, seed 2, the
+  extrapolation was about 10.8 µs; the one-pack call actually cost 15.6,
+  losing to native at 13.3. Measure a proposed combination before deploying it.
+* At 1,024 with the same outlier, all three budgets chose **prefix alone**
+  on GB10: 628 / 691 → 122 / 127 µs. On Ryzen / 15 the full choice
+  still included bounded jobs: 226 / 233 → 117 / 116. The original GB10
+  `one1024` retest saw 682 → 121 but up to 26% round span on the default;
+  don't infer a precise factor. Standard 72 still penalized native
+  prefix + bounded vs default on GB10 (35.79 vs 33.42) and Ryzen / 15
+  (11.83 vs 11.55).
+* **Serial is different.** On pure short lists, one pack with default
+  order helped Ryzen at 256 (66.81 / 66.04 → 62.90 / 62.17, seed 1 / 2),
+  not 72 or 1,024. It cost time on both i9 and GB10 at 256, and on all
+  three CPUs on standard (Ryzen 73.79 → 85.23 µs).
+
+### Controls and replay
+
+1,377,000 trials including both transforms and the duplicates. Reserved
+machines, not restarted. At 16 workers, 9 of 63 Ryzen and 23 of 63 i9
+processes hit the container quota. The separate 15-worker runs with the
+**same binaries** had zero hits. Don't pool team sizes. Of 146 directional
+predictions, 10 are blank for insufficient clean processes. For the 256
+outlier above, the worst round spans across the cube were 6.7% (Ryzen 16),
+16.7% (Ryzen 15), 23.9% (GB10) and 137.6% (i9 15). Even the last had
+under 1% duplicate drift. Treat the i9 medians as descriptive, not a
+ranking. See the [control checks](../../../bench/scan/#check-the-controls-before-choosing-a-policy).
+
+```sh
+p=results/single-source/i-training
+python3 "$p/test_transfer.py"
+python3 "$p/transfer.py" > transfer.tsv  # configs.tsv decodes the chosen IDs
+python3 bench/scan/interactions.py "$p/team" \
+  --x LEV_CPU_SORT_SHORT OFF prefix --y LEV_CPU_TEXTS auto bounded > jobs.tsv
+python3 bench/scan/load.py "$p/team" "$p/team/"*-*/ --sqlite build/team.sqlite
+# To regenerate the four plans with solver 602a71c in a fresh directory:
+python3 results/single-source/e9/replay.py build/train-e9
+python3 "$p/plan.py" build/train-e9 build/train-replay
+```
