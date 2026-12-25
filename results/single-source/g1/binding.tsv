@@ -1,0 +1,3 @@
+scan	backend	setting	values
+compiler-control	cuda	LEV_GPU_PROFILE	e8,e9
+compiler-control	cuda	LEV_GPU_PAIRING	equal_stride,off

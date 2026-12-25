@@ -1,0 +1,9 @@
+config_id	backend	LEV_CPU_PACKS	LEV_CPU_TEXTS	LEV_CPU_SORT_SHORT	LEV_CPU_TRIM	LEV_GPU_ORDER	LEV_GPU_PAIRING	LEV_GPU_SHORT_UNROLL	LEV_GPU_WAVE_UNROLL	LEV_GPU_TAIL_UNROLL	LEV_GPU_DELAY	LEV_GPU_PADDING	LEV_HYBRID_MIN_WORDS
+1c6252009cc2cee6	cuda					length	equal_stride	2	32	32	1	full	""
+e3a3ad3826ca9831	cuda					length	off	2	32	32	1	full	""
+371cd3963621c55b	cuda					reverse	equal_stride	4	32	4	1	full	""
+4234a8ca63a9c412	cuda					reverse	off	4	32	4	1	full	""
+a93efd48f92fe7a1	cuda					reverse	off	4	32	4	1	wide	""
+ba87d78feb986d2b	cuda					reverse	off	4	32	4	2	wide	""
+8a0813753878e53b	cuda					reverse	off	4	32	4	1	active	""
+47aa4b083d042be6	cuda					reverse	off	4	32	4	2	active	""

@@ -13,6 +13,7 @@ on CPU. See [CPU interactions](e8/cross-device.md),
 [GPU mixtures and grid size](e11/) and [the bounded repeat](e12/) for
 the original observations and SQL import.
 See [the post-sweep source audit](f/) and [decision inventory](f/decisions.tsv) for the next comparisons.
+[G1](g1/) crosses CPU choices, tests launch binding and traces per-SM work.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with

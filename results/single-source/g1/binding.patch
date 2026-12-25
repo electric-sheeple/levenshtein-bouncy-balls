@@ -1,0 +1,8 @@
+--- levenshtein.cpp
++++ levenshtein.cpp
+@@ -1168,0 +1169,2 @@
++    bool pair = gpu.pairing == WarpPlan::equal_stride ||
++                (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
+@@ -1184,2 +1185,0 @@
+-                const bool pair = gpu.pairing == WarpPlan::equal_stride ||
+-                                  (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);

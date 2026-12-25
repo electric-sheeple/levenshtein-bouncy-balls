@@ -1,0 +1,13 @@
+config_id	backend	LEV_CPU_PACKS	LEV_CPU_TEXTS	LEV_CPU_SORT_SHORT	LEV_CPU_TRIM	LEV_GPU_ORDER	LEV_GPU_PAIRING	LEV_GPU_SHORT_UNROLL	LEV_GPU_WAVE_UNROLL	LEV_GPU_TAIL_UNROLL	LEV_GPU_DELAY	LEV_GPU_PADDING	LEV_HYBRID_MIN_WORDS
+ae6ee1e1f1abacab	serial	0	auto	OFF	ON								""
+7043095d95d812b1	serial	0	auto	ON	ON								""
+425f03ba8e023c09	serial	1	auto	OFF	ON								""
+cbbffeec4d5c03a2	serial	1	auto	ON	ON								""
+e21219b8fafa7c65	omp	0	auto	OFF	ON								""
+d828476360d893eb	omp	0	auto	ON	ON								""
+b76b374ba26e5eaf	omp	0	0	OFF	ON								""
+a4a03bfd9201a3bd	omp	0	0	ON	ON								""
+b7988fd5d0ebc847	omp	1	auto	OFF	ON								""
+d0906972f96e4a88	omp	1	auto	ON	ON								""
+114e9e8ad6ee3df8	omp	1	0	OFF	ON								""
+8feb5df979787873	omp	1	0	ON	ON								""
