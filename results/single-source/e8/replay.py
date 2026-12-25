@@ -1,4 +1,4 @@
-"""Rebuild the E8 inputs and CPU controls with the full checked comparison driver."""
+"""Rebuild the E8 inputs and CPU controls, or one of the checked CUDA strip probes."""
 import argparse
 from pathlib import Path
 import random
@@ -7,6 +7,7 @@ import subprocess
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('out', type=Path)
+parser.add_argument('--gpu', choices=['grain', 'stream'], help='generate the CUDA probe and its timing driver')
 args = parser.parse_args()
 out = args.out
 out.mkdir(parents=True)
@@ -41,6 +42,18 @@ def narrow(source):
 
 sources = dict(e7=snapshot('levenshtein.cpp'), e8=e8, single=single,
                lane=narrow(e8), both=narrow(single), novec=narrow(single))
+if args.gpu:
+    from strips import probe
+    sources = dict(e7=sources['e7'], e8=e8, probe=probe(e8, out, args.gpu))
+else:
+    for slots in (8, 16, 32):
+        variants = {'both': sources['both']}
+        if slots != 32:
+            variants.update(novec=sources['novec'], packed=e8)
+        for name, source in variants.items():
+            sources[f'{name}{slots}'] = source.replace(
+                'constexpr unsigned flat_packs = cpu_width == 2 ? 4 : 8;',
+                f'constexpr unsigned flat_packs = {slots} / lanes;\nstatic_assert(flat_packs * lanes == {slots});')
 with (out / 'experiments/entries.cmake').open('a') as entries:
     for name, source in sources.items():
         (out / f'{name}.cpp').write_text(source)
@@ -48,9 +61,11 @@ with (out / 'experiments/entries.cmake').open('a') as entries:
 cmake = out / 'CMakeLists.txt'
 include = '        include(bench/compare.cmake)'
 cmake.write_text(cmake.read_text().replace(include, include + '''
-        if(TARGET entry_novec)
-            target_compile_options(entry_novec PRIVATE -fno-vectorize -fno-slp-vectorize)
-        endif()'''))
+        foreach(entry entry_novec entry_novec8 entry_novec16)
+            if(TARGET ${entry})
+                target_compile_options(${entry} PRIVATE -fno-vectorize -fno-slp-vectorize)
+            endif()
+        endforeach()'''))
 
 corpus = snapshot('README.md') + '\n' + snapshot('docs/algorithm.md')
 pool = sorted(set(re.findall(r'\b[a-z]{3,15}\b', corpus.lower())))

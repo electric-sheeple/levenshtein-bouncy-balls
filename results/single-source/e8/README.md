@@ -1,9 +1,11 @@
 # E8: split the texts, not the SIMD slots
 
-Exploratory GB10 results only, in µs per checked list call. The team has up
-to ten Cortex-X925 workers; a small queue can use fewer. No quiet reservation.
-The 20-core pilot stalled for milliseconds even on duplicate controls. No
-Ryzen or i9 timing in this round.
+**[Cross-device follow-up: Ryzen, i9, Ada, TITAN and GB10](cross-device.md)** —
+why tile capacity changes the SIMD crossover and two-text pairing can reverse a GPU win.
+
+The original exploratory GB10 measurements below are in µs per checked list call.
+The team has up to ten Cortex-X925 workers; a small queue can use fewer.
+No quiet reservation. The 20-core pilot stalled for milliseconds even on duplicate controls.
 
 [Solver](../../../levenshtein.cpp) `606d3b5` keeps E7's first-fit SIMD packing.
 With a full triangle of at least 32 short non-run words, a team takes 16–32

@@ -1,0 +1,17 @@
+file	throttle_events
+host0/lab/controls/2048-0/w16.tsv	2
+host0/matrix/bigger0/w16.tsv	10
+host0/matrix/extra0/w16.tsv	4
+host0/matrix/grid0/w16.tsv	4
+host0/novec/big0/w16.tsv	12
+host0/slim/big0/w16.tsv	5
+host0/slim/seed0/w16.tsv	4
+host1/lab/controls/1024-1/w16.tsv	1
+host1/lab/controls/2048-1/w16.tsv	9
+host1/matrix/bigger1/w16.tsv	21
+host1/matrix/extra1/w16.tsv	2
+host1/matrix/grid1/w16.tsv	9
+host1/novec/big1/w16.tsv	26
+host1/novec/seed1/w16.tsv	6
+host1/slim/big1/w16.tsv	14
+host1/slim/seed1/w16.tsv	8
