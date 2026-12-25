@@ -1,0 +1,21 @@
+decision	binding	control	domain	condition	evidence
+pair ownership	input	derived	columns+strips	nonuniform CPU or full GPU ranked list; split at 64 bytes	e-series
+tile capacity	build	LEV_CPU_PACKS	0..8	0 selects 4 packs on two-lane CPU else 8; short strips only	e8
+team granularity	build	LEV_CPU_TEXTS	auto,0,2..65536	short-only ranked CPU with >1 worker; auto adapts at 32 words	e8
+short order	build	LEV_CPU_SORT_SHORT	OFF,ON	no ranked long CPU words	e8
+diagonal trim	build	LEV_CPU_TRIM	OFF,ON	short CPU batches	e8
+work assignment	launch	OMP_NUM_THREADS	1..available	team size and ordered places; serial is a distinct build	e8
+mask lifetime	worker	derived	per-group,per-panel,per-strip	group reuse gated on narrow SIMD and at most two workers	frontier
+carry placement	build	derived	local,shuffle,cyclic	columns within a pack; warp panels link through a seam	e-series
+pruning	input	derived	block,byte,none	CPU columns or multi-panel GPU waves	e7
+preset	build	LEV_GPU_PROFILE	e8,rev,solo,allshort,guard,prefix,e9,e10	expands before independent overrides	e9
+short traversal	build	LEV_GPU_ORDER	length,short_only,reverse	only reverse preserves original short order before reversal on mixed input	e9
+text pairing	build	LEV_GPU_PAIRING	off,mixed_only,equal_stride	equal-length stride partners; inactive-path compiler control on all-long lists	e10
+short loop	build	LEV_GPU_SHORT_UNROLL	1..64	nonempty short strips	e9
+wave loop	build	LEV_GPU_WAVE_UNROLL	1..64	full wave groups	e9
+tail loop	build	LEV_GPU_TAIL_UNROLL	1..64	wave remainder and drain	e9
+stage lag	build	LEV_GPU_DELAY	1..4	waves; can also move words without waves	e10
+padding	build	LEV_GPU_PADDING	full,active,wide	wide holds layout fixed at delays 1 and 2	e11
+grid shape	diagnostic	prefix	1..pairs	fixed long-only list; partial result cannot rank as solve	e12
+clock expression	source	patch	static,member	compiler_quirk: matched E12 Ada build, not a runtime option	f
+hybrid crossover	build	LEV_HYBRID_MIN_WORDS	empty,0..65536	empty uses original; ordered big then little cores for three-way	../hybrid

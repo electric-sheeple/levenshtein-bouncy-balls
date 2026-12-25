@@ -1,0 +1,36 @@
+--- levenshtein.cpp
++++ levenshtein.cpp
+@@ -470,0 +471,8 @@
++
++    ALPAKA_FN_HOST_ACC constexpr Index lag(Index stage) const { return stage * delay; }
++
++    // Lag of the last occupied stage in a nonempty panel. This also bounds
++    // how far the first stage can read beyond its text while draining.
++    ALPAKA_FN_HOST_ACC constexpr Index drain(Length rows, Index height, Index stages) const {
++        return lag(std::min<Length>((rows - 1) / height, stages - 1));
++    }
+@@ -538,2 +545,0 @@
+-    ALPAKA_FN_HOST_ACC static constexpr Index lag(Index stage) { return stage * pace.delay; }
+-
+@@ -543,2 +549 @@
+-        const Index last = std::min<Length>((rows.remaining - 1) / height, stages - 1);
+-        return {rows.first, Local::at(worker, 0), lag(last)};
++        return {rows.first, Local::at(worker, 0), pace.drain(rows.remaining, height, stages)};
+@@ -632 +637 @@
+-        const Length skew = lag(Position::decode(binding.lane).stage + shape.local_stages - 1);
++        const Length skew = pace.lag(Position::decode(binding.lane).stage + shape.local_stages - 1);
+@@ -671 +676 @@
+-                        const auto j = static_cast<std::ptrdiff_t>(t + k) - lag(pos.stage);
++                        const auto j = static_cast<std::ptrdiff_t>(t + k) - pace.lag(pos.stage);
+@@ -1140,0 +1146 @@
++constexpr Schedule pace{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll};
+@@ -1153,2 +1159 @@
+-        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes},
+-                            Schedule{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
++        using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes}, pace>;
+@@ -1193 +1198 @@
+-    constexpr Index budget = gpu.padding == WarpPlan::wide ? std::max(Index{2}, gpu.delay) : gpu.delay;
++    constexpr Index budget = gpu.padding == WarpPlan::wide ? std::max(Index{2}, pace.delay) : pace.delay;
+@@ -1197 +1202 @@
+-        gap = work.strips.first ? std::min(lanes - 1, (longest - 1) / width) * gpu.delay : 1;
++        gap = work.strips.first ? pace.drain(longest, width, lanes) : 1;
