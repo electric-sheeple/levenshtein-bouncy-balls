@@ -388,46 +388,49 @@ struct Window {
     }
 };
 
-// A rank selects a pair and the rest of its row. A warp takes just
-// the selected pair. A CPU tile can take the row in a single pack.
+// A row starts at a partner of its owner, wrapping at most once.
 struct PairRow {
     Index owner, first, count;
-
-    ALPAKA_FN_HOST_ACC static PairRow rectangle(Index width, Index rank, Index row = 0, Index column = 0) {
-        const Index offset = rank % width;
-        return {row + rank / width, column + offset, width - offset};
-    }
-
-    // Give each word its next floor(n/2) partners around a circle.
-    // In even groups only the first half owns diametrically opposite
-    // partners. This makes two rectangles, the first a square.
-    ALPAKA_FN_HOST_ACC static PairRow diagonal(Index n, Index rank) {
-        const Index half = n / 2;
-        const Index square = half * half;
-        PairRow arc = rank < square ? rectangle(half, rank) : rectangle((n - 1) / 2, rank - square, half);
-        arc.first = Window::wrap(arc.owner + 1 + arc.first, n);
-        return arc;
-    }
 };
 
-// Own pairs by their later endpoint in ranked order, not by which word
-// becomes the pattern. [a,b) means T(b) minus T(a), where T is a triangle.
+// A band [a,b) owns the pairs added by extending the prefix from a to b.
+// For n = b-a these are one local triangle T(n) and a rectangle a × n.
 struct Band {
     Index first, end;
 
     ALPAKA_FN_HOST_ACC constexpr Index width() const { return end - first; }
-    ALPAKA_FN_HOST_ACC constexpr Index count() const { return pairs(end) - pairs(first); }
     auto slice(std::span<Word> words) const { return words.subspan(first, width()); }
 
-    // T(A+B) minus T(A) = T(B) plus A × B. A CPU group takes whole
-    // rows of a local triangle (first == 0); a warp takes just one pair.
-    ALPAKA_FN_HOST_ACC PairRow at(Index rank) const {
-        const Index triangle = pairs(width());
-        if (rank >= triangle) return PairRow::rectangle(width(), rank - triangle, 0, first);
-        auto arc = PairRow::diagonal(width(), rank);
-        arc.owner += first;
-        arc.first += first;
-        return arc;
+    // In a circle each word owns its next floor(n/2) partners. Only the
+    // first half owns diametrically opposite pairs when n is even.
+    ALPAKA_FN_HOST_ACC Index degree(Index i) const { return (width() - (i >= width() / 2)) / 2; }
+    ALPAKA_FN_HOST_ACC PairRow row(Index i, Index offset = 0) const {
+        return {first + i, first + Window::wrap(i + 1 + offset, width()), degree(i) - offset};
+    }
+
+    // Compress only the local triangle. A strip covers all earlier local
+    // texts of one word, omitting the empty strip of the first word.
+    enum Unit { pair, strip };
+    ALPAKA_FN_HOST_ACC constexpr Index diagonal(Unit unit) const {
+        return unit == pair ? pairs(width()) : width() - (width() != 0);
+    }
+    ALPAKA_FN_HOST_ACC constexpr Index count(Unit unit = pair) const {
+        return diagonal(unit) + first * width();
+    }
+    ALPAKA_FN_HOST_ACC PairRow at(Index rank, Unit unit = pair) const {
+        const Index local = diagonal(unit);
+        if (rank >= local) {
+            rank -= local;
+            const Index offset = rank % width();
+            return {rank / width(), first + offset, width() - offset};
+        }
+        if (unit == strip) return {first + rank + 1, first, rank + 1};
+        // The first half of the circle is a square. Each half has a
+        // constant degree, so any pair maps directly to its row.
+        const Index half = width() / 2;
+        const Index start = rank < half * half ? 0 : half;
+        rank -= start * half;
+        return row(start + rank / degree(start), rank % degree(start));
     }
 };
 
@@ -1046,65 +1049,84 @@ struct Jobs {
     }
 };
 
+// Consume a nonempty prefix without changing the order of the rest.
+template<class T>
+auto take(std::span<T>& rest, Size n) {
+    return std::exchange(rest, rest.subspan(n)).first(n);
+}
+
+// Take up to four successive heights. In staged packs the shortest
+// pattern must still fill the entire first stage.
+Words take_columns(Words& rest, Size cap) {
+    const Size height = blocks(rest.front().length);
+    const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
+    Size n = 1;
+    while (n < rest.size() && n < cap && blocks(rest[n].length) >= lower) ++n;
+    return take(rest, n);
+}
+
+// First fit, keeping the skipped patterns in their original order.
+// Guard rows stop carries and reset both horizontal differences.
+Strip take_strip(std::span<Word>& rest, const Word* start, Size& used) {
+    std::array<Byte, flat_packs * lanes> next{};
+    // Each non-run needs at least two bytes plus the two guard rows.
+    constexpr Size lookahead = flat_packs * lanes * ((bits + 2) / 4);
+    Word* split = rest.data();
+    for (Word& p : rest.first(std::min(lookahead, rest.size()))) {
+        const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
+        if (slot == next.end()) continue;
+        p.slot = slot - next.begin();
+        p.offset = std::exchange(*slot, *slot + p.length + 2);
+        std::rotate(split++, &p, &p + 1);
+    }
+    used = std::ranges::find(next, Byte{}) - next.begin();
+    return Strip::before(start, take(rest, split - rest.data()));
+}
+
+// Every job takes at least one word, even if it exceeds the budget.
+// A zero byte budget deliberately gives one text to a partial rectangle.
+struct Budget {
+    static constexpr Size all = ~Size{};
+    Size words = all, bytes = all;
+
+    Size fit(Words batch) const {
+        const Size end = std::min(batch.size(), words);
+        if (bytes == all) return end;
+        Size n = 1, total = batch.front().length;
+        while (n < end && total + batch[n].length <= bytes) total += batch[n++].length;
+        return n;
+    }
+};
+
 void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurrency, auto launch) {
-    // With one worker there is no reason to split a pack's texts across tiles.
-    // With many workers, cap the bytes per tile to keep the longest jobs short.
     // With more than ten workers the Spark also uses the slower Cortex-A725s.
     const bool mixed = cpu_width == 2 && concurrency > 10;
-
-    // A full short triangle can fill a single SIMD strip. Split its texts
-    // independently of the slots. Aim for 16–32 texts per job to amortize
-    // rebuilding the masks. In mixed and hybrid bands keep the byte budget;
-    // bounded (-2) also caps the short strips by rows, whichever comes first.
-    const bool bounded = plan.texts == -2 && work.strips.first;
-    Size rows = 0;
-    if ((!work.strips.first || bounded) && concurrency > 1) {
-        if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
-        else if ((bounded ? work.strips.width() : texts.size()) >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
-    }
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
-    // Split one axis of a tile. For runs, give wide workers separate result
-    // rows; otherwise reuse one histogram per text. A zero byte budget means
-    // one text for a partial rectangle.
-    auto enqueue = [&](Tile tile, Size budget = 0) {
-        if (tile.height > 1 && tile.slots == lanes)
-            budget = concurrency == 1 ? ~Size{} : concurrency <= 8 ? 640 : mixed ? 256 : 384;
-        const bool by_run = !tile.height && cpu_width >= 8 && concurrency > 1;
+
+    // Split only one axis. A short strip can still advance two equal-length
+    // texts together; trim settled patterns without renumbering their slots.
+    auto enqueue = [&](Tile tile, Budget limit, bool by_run = false) {
         Words& axis = by_run ? tile.patterns.group : tile.texts;
-        for (Words batch = axis; !batch.empty();) {
-            Size n = 1, bytes = batch.front().length;
-            if (!tile.height) n = std::min<Size>(batch.size(), by_run ? 3 : 4);
-            else if (tile.height == 1 && rows && !bounded) n = std::min(batch.size(), rows);
-            else {
-                const Size end = bounded && tile.height == 1 && rows ? std::min(batch.size(), rows) : batch.size();
-                while (n < end && bytes + batch[n].length <= budget) bytes += batch[n++].length;
-            }
-            if (tile.height == 1 && n == 1) n = Texts{batch}.streams(tile.slots, lanes);
-            axis = batch.first(n);
-            tiles.push_back(tile);
-            // The last pattern follows the last text. Only the last batch.size()
-            // patterns can still be above the diagonal. Keep their slot numbers.
+        for (Words rest = axis; !rest.empty();) {
+            Size n = limit.fit(rest);
+            if (tile.height == 1 && n == 1) n = Texts{rest}.streams(tile.slots, lanes);
             if (plan.trim && tile.height == 1) {
-                auto& group = tiles.back().patterns.group;
-                group = group.last(std::min(group.size(), batch.size()));
+                auto& group = tile.patterns.group;
+                group = group.last(std::min(group.size(), rest.size()));
             }
-            batch = batch.subspan(n);
+            axis = take(rest, n);
+            tiles.push_back(tile);
         }
     };
-
-    // Take a bounded prefix spanning at most four heights. In a staged
-    // pack even the shortest pattern must fill the entire first stage.
-    auto take = [](Words& rest, Size cap) {
-        const Size height = blocks(rest.front().length);
-        const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
-        Size n = 1;
-        while (n < rest.size() && n < cap && blocks(rest[n].length) >= lower) ++n;
-        return std::exchange(rest, rest.subspan(n)).first(n);
+    const Size column_bytes = concurrency == 1 ? Budget::all : concurrency <= 8 ? 640 : mixed ? 256 : 384;
+    auto rectangle = [&](Tile tile) {
+        enqueue(tile, {.bytes = tile.slots == lanes ? column_bytes : 0});
     };
+
     for (Words remaining = work.columns.slice(texts); !remaining.empty();) {
         // At most one circular pack of partners per text.
-        const Words group = take(remaining, 2 * lanes + 1);
+        const Words group = take_columns(remaining, 2 * lanes + 1);
         const Size n = group.size(), height = blocks(group.front().length);
         // For an odd group each owner has the same number of pairs. Two adjacent
         // half packs can advance together if all columns have the same height and length.
@@ -1112,47 +1134,41 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
                           && group.front().length == group.back().length;
         const Size step = pair ? 2 : 1;
         const Band circle{0, static_cast<Index>(n)};
-        for (Index rank = 0; rank < circle.count();) {
-            const auto [owner, first, count] = circle.at(rank);
-            tiles.push_back({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
-            rank += step * count;
+        for (Index i = 0; i < n; i += step) {
+            const auto [owner, first, count] = circle.row(i);
+            if (count) tiles.push_back({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
         }
         // Settle all later pairs now. Full packs are patterns against the
         // whole suffix; the leftover texts face height-bounded suffix packs.
         const Size full = n / lanes * lanes;
-        for (Size k = 0; k < full; k += lanes) enqueue({remaining, {group, k}});
+        for (Size k = 0; k < full; k += lanes) rectangle({remaining, {group, k}});
         for (Words suffix = remaining; full < n && !suffix.empty();)
-            enqueue({group.subspan(full), {take(suffix, lanes)}});
+            rectangle({group.subspan(full), {take_columns(suffix, lanes)}});
     }
 
-    // Place each short pattern in the first slot with enough free rows.
-    // Two guard bits stop addition carries and reset both horizontal differences.
-    // A partner's rows remain texts for later strips.
-    for (auto shorts = work.strips.slice(texts); !shorts.empty();) {
-        std::array<Byte, flat_packs * lanes> next{};
-        // A shorter pattern may still fit after a spill. Move each fit to
-        // the front without disturbing the order of the skipped patterns.
-        // Each non-run needs at least two bytes plus the two guard rows.
-        constexpr Size lookahead = flat_packs * lanes * ((bits + 2) / 4);
-        Word* split = shorts.data();
-        for (Word& p : shorts.first(std::min(lookahead, shorts.size()))) {
-            const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
-            if (slot == next.end()) continue;
-            p.slot = slot - next.begin();
-            p.offset = std::exchange(*slot, *slot + p.length + 2);
-            std::rotate(split, &p, &p + 1);
-            ++split;
-        }
-        const Size used = std::ranges::find(next, Byte{}) - next.begin();
-        const Strip strip = Strip::before(texts.data(), {shorts.data(), split});
-        shorts = shorts.subspan(strip.patterns.size());
-        // More independent columns per text mean fewer bytes per tile.
-        const Size limit = cpu_width == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
-        enqueue({strip.texts, {strip.patterns}, used, 1}, concurrency == 1 ? ~Size{} : limit);
+    // Packed slots and job sizes are independent. On full short triangles
+    // the row cap replaces the byte budget; in mixed bands it can tighten it.
+    const bool bounded = plan.texts == -2 && work.strips.first;
+    Size rows = 0;
+    if (concurrency > 1 && (!work.strips.first || bounded)) {
+        if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
+        else if ((bounded ? work.strips.width() : texts.size()) >= 32)
+            rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
-    // Runs precede the ranked words, even if this team owns just a prefix.
+    for (auto shorts = work.strips.slice(texts); !shorts.empty();) {
+        Size used;
+        const Strip strip = take_strip(shorts, texts.data(), used);
+        const Size bytes = cpu_width == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
+        const bool cap_bytes = concurrency > 1 && (!rows || bounded);
+        enqueue({strip.texts, {strip.patterns}, used, 1}, {rows ? rows : Budget::all, cap_bytes ? bytes : Budget::all});
+    }
+
+    // Split runs by output row on wide teams; otherwise share a histogram per text.
     const Words runs{words.data(), texts.data()};
-    if (!runs.empty()) enqueue({words, {runs}, 0});
+    if (!runs.empty()) {
+        const bool by_run = cpu_width >= 8 && concurrency > 1;
+        enqueue({words, {runs}, 0}, {.words = by_run ? 3u : 4u}, by_run);
+    }
 
     const Size workers = std::min<Size>(tiles.size(), concurrency);
     // A group of similar tiles can straddle two waves. Reverse alternate waves
@@ -1183,19 +1199,13 @@ struct Jobs {
         using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes},
                             Schedule{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
         const Band columns{covered, strips.first};
-        PairRow arc;
-        if (rank < columns.count()) arc = columns.at(rank);
-        else {
-            // Prepend one row of short strips to the long × short rectangle.
-            // Skip its first cell: the first short word has no earlier short text.
-            arc = PairRow::rectangle(strips.width(), rank - columns.count() + 1, 0, strips.first);
-            if (!arc.owner) {
-                const Strip strip = Strip::before(words + strips.first, {words + arc.first, 1});
-                const bool pair = gpu.pairing == WarpPlan::equal_stride ||
-                                  (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
-                return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
-            }
-            --arc.owner;
+        const Index split = columns.count();
+        const auto arc = rank < split ? columns.at(rank) : strips.at(rank - split, Band::strip);
+        if (arc.owner >= strips.first) {
+            const Strip strip = Strip::before(words + arc.first, {words + arc.owner, 1});
+            const bool pair = gpu.pairing == WarpPlan::equal_stride ||
+                              (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
+            return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
         }
         const Index a = std::min(arc.owner, arc.first), b = std::max(arc.owner, arc.first);
         const bool keep = words[a].length <= Wave::capacity;
@@ -1230,8 +1240,7 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
         bytes += Size{gap} + word.length;
         tall += word.length > lanes * width;
     }
-    const Index shorts = work.strips.width();
-    const Index blocks = work.columns.count() + (work.strips.first + 1) * shorts - (shorts != 0);
+    const Index blocks = work.columns.count() + work.strips.count(Band::strip);
     // Keep the original seam indices unless the partner owns every multi-panel pair.
     const Size storage = bytes + (work.columns.first < tall ? pairs(tall) * longest : 0);
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
