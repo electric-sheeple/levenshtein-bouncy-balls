@@ -71,18 +71,6 @@ struct Frontier {
     Length first, end;
 
     ALPAKA_FN_HOST_ACC constexpr Length size() const { return end - first; }
-
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE static void walk(Length extent, Length step, Length limit,
-                                                        auto project, auto visit) {
-        Frontier live{};
-        for (Length i = 0; i < extent; i += step) {
-            const Cut cut{i, extent - i};
-            const Length n = cut.take(step), previous = live.end;
-            const auto next = project(i, n, live);
-            live = {next.first, std::clamp(next.end, previous, limit)};
-            visit(cut, n, live, previous);
-        }
-    }
 };
 
 // At (x,y) the gain is x+y-distance(x,y). For lengths a,b a completion
@@ -95,7 +83,7 @@ struct Corridor {
     // Follow the main diagonal, offset to align the remaining suffixes
     // when the cross axis is longer. Only probe complete blocks shared
     // by all owners. A byte seam has unit blocks.
-    ALPAKA_FN_HOST_ACC Length probe(Length x, Length block = 1) const {
+    ALPAKA_FN_HOST_ACC Length probe(Length x, Length block) const {
         const Size target = Size{x} + (std::max(along, shortest) - along);
         return std::min<Size>(shortest, target + block / 2) / block;
     }
@@ -109,8 +97,31 @@ struct Corridor {
     ALPAKA_FN_HOST_ACC Length last_x(Length gain = 0) const {
         return (Size{along} + cap - shortest + gain) / 2;
     }
-    ALPAKA_FN_HOST_ACC Length last_y(Length gain = 0) const {
-        return (Size{longest} + cap - along + gain) / 2;
+
+    // Sample the incoming edge before advancing. The sample can tighten the
+    // cap at the probe, retire a prefix and bound the gain for further growth.
+    struct Edge {
+        Length first; // First live cross-axis unit.
+        Size gain;    // Upper bound in bytes (can be twice a 32-bit length).
+    };
+
+    // The cross axis is measured in pattern blocks or single text bytes.
+    // Gain grows by at most 2n in n steps, so the far bound advances by n.
+    template<Length Unit>
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void walk(Length extent, Length step, bool prune,
+                                                 auto sample, auto visit) {
+        Frontier live{};
+        for (Length x = 0; x < extent; x += step) {
+            const Cut cut{x, extent - x};
+            const Length n = cut.take(step), previous = live.end;
+            if (prune) {
+                const Edge edge = sample(x, probe(x, Unit), live);
+                const Size end = (Size{longest} + cap - along + edge.gain) / 2 + n;
+                const Length limit = std::min<Size>(longest, end);
+                live = {edge.first, std::max(previous, divCeil(limit, Unit))};
+            } else live = {0, divCeil(longest, Unit)};
+            visit(cut, n, live, previous);
+        }
     }
 };
 
@@ -771,18 +782,22 @@ struct Stripe {
         // down it, then inserting to the text end, costs at most text.length.
         Length prefix = text.length;
         Corridor path{extent, text.length, text.length};
-        auto project = [&](Length x, Length n, Frontier) ALPAKA_LAMBDA_INLINE -> Frontier {
-            if constexpr (!linked) return {0, text.length};
-            // Inside the panel use gain <= 2 min(x,y) to bound the text span.
-            const Length end = x + n;
-            return {x - std::min(x, path.last_x()), end + std::min(text.length - end, path.last_y())};
+        auto sample = [&](Length x, Length y, Frontier live) ALPAKA_LAMBDA_INLINE -> Corridor::Edge {
+            // Recover the gain at the probe by backing up along the incoming seam.
+            if (x) {
+                const Size gain = Size{x} + text.length - prefix;
+                path.tighten(x, y, gain - Seam::gain(acc, buffer, y, live.end));
+            }
+            // Gain <= 2 min(x,y) bounds both ends without reading the whole seam.
+            return {x - std::min(x, path.last_x()), Size{2} * x};
         };
-        Frontier::walk(extent, linked ? capacity : extent, text.length, project,
-                       [&](Cut rows, Length, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
+        path.walk<1>(extent, linked ? capacity : extent, linked, sample,
+                     [&](Cut rows, Length, Frontier live, Length previous) ALPAKA_LAMBDA_INLINE {
             Stripe wave;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, patterns, used, rows.first);
-            const auto part = bind(table, Texts::one(text), place(rows, lane));
+            const auto batch = Texts::one(text);
+            const auto part = bind(table, batch, place(rows, lane));
             const bool more = linked && rows.remaining > capacity;
             if constexpr (!linked) wave.sweep(part, acc);
             else {
@@ -791,17 +806,11 @@ struct Stripe {
                 const Seam seam{buffer + live.first, previous - live.first, more};
                 wave.sweep(part.section(live.first, live.size()), acc, seam);
             }
-            wave.scores(Texts::one(text), patterns, part.binding,
-                        [&](const Word&, const Word& p, long delta) ALPAKA_LAMBDA_INLINE {
+            wave.scores(batch, patterns, part.binding,
+                        [&](const Word& t, const Word& p, long delta) ALPAKA_LAMBDA_INLINE {
                 const int total = warp_sum(acc, static_cast<int>(delta));
-                if (more) {
-                    prefix += total;
-                    // Recover the gain at the probe by backing up from the
-                    // right edge. The seam already holds the differences.
-                    const Length x = rows.first + capacity, y = path.probe(x);
-                    const Size gain = Size{x} + text.length - prefix;
-                    path.tighten(x, y, gain - Seam::gain(acc, buffer, y, live.end));
-                } else if (!lane) result.put(text, p, prefix + total);
+                if (more) prefix += total;
+                else if (!lane) result.put(t, p, prefix + total);
             });
         });
     }
@@ -1007,13 +1016,11 @@ struct Tile : Strip {
         // multiples of the active tick width (48 × 1 or 10 × 2 bytes).
         const Size stop = height > max_height ? 0 : n - n % Steps;
         const Size interval = prune ? (Dual ? 48 : 20) : stop;
-        auto project = [&](Size j, Size length, Frontier live) -> Frontier {
-            if (!prune) return {0, height};
+        auto sample = [&](Size j, Size probe, Frontier live) -> Corridor::Edge {
             auto [begin, end] = live;
             // Retired blocks stay frozen: their vertical sums still give
             // the prefix at the top of the live band.
             std::array<Index, lanes> edge{};
-            const Size probe = path.probe(j, bits);
             for (Size h = 1; h <= end; ++h) {
                 for (Size i = 0; i < lanes; ++i)
                     edge[i] += bits - state[h - 1].sum(i, ~Bits{});
@@ -1023,10 +1030,9 @@ struct Tile : Strip {
                 // probe and the first boundary that cannot be retired.
                 else if (end == height && h >= probe) break;
             }
-            // During the next interval the gain can increase by at most two per byte.
-            return {begin, blocks(length + path.last_y(std::ranges::max(edge)))};
+            return {begin, std::ranges::max(edge)};
         };
-        Frontier::walk(stop, interval, height, project, [&](Cut bytes, Length length, Frontier live, Length) {
+        path.walk<bits>(stop, interval, prune, sample, [&](Cut bytes, Length length, Frontier live, Length) {
             const Size begin = live.first;
             // Three-byte ticks only run on unpruned four- and five-block tiles.
             // Keep each fixed sweep out of the pruning loop: inlining all
