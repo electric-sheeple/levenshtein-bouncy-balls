@@ -457,8 +457,8 @@ struct Strip {
 
     // Both spans belong to the same ranked list. Cutting at the diagonal
     // preserves slot and bit offsets, even when a slot is only partly live.
-    ALPAKA_FN_HOST_ACC static Index settled(const Word& text, Words columns) {
-        return std::max(columns.data(), &text + 1) - columns.data();
+    ALPAKA_FN_HOST_ACC static Words after(const Word& text, Words columns) {
+        return {std::max(columns.data(), &text + 1), columns.data() + columns.size()};
     }
 };
 
@@ -812,12 +812,12 @@ struct Stripe {
         static_assert(local);
         for (Index t = 0; t < shape.streams; ++t) {
             const Word& text = batch[t];
-            Index first = 0;
-            if constexpr (guarded) first = Strip::settled(text, patterns);
+            auto row = patterns;
+            if constexpr (guarded) row = Strip::after(text, patterns);
             // The second circular stream needs one extra mask, not one extra score.
-            const Size count = patterns.size() - pattern(shape.streams - 1, 0);
-            for (Index i = first; i < count; ++i) {
-                const Word& p = patterns[pattern(t, i)];
+            const Size count = row.size() - pattern(shape.streams - 1, 0);
+            for (Index i = 0; i < count; ++i) {
+                const Word& p = row[pattern(t, i)];
                 result.put(text, p, text.length + score(p, i, t));
             }
         }
@@ -1117,8 +1117,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         for (Words rest = axis; !rest.empty();) {
             Size n = limit.fit(rest);
             if (tile.height == 1 && n == 1) n = Texts{rest}.streams(tile.slots, lanes);
-            if (plan.trim && tile.height == 1)
-                tile.patterns = tile.patterns.subspan(Strip::settled(rest.front(), tile.patterns));
+            if (plan.trim && tile.height == 1) tile.patterns = Strip::after(rest.front(), tile.patterns);
             axis = take(rest, n);
             tiles.push_back(tile);
         }
