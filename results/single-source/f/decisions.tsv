@@ -19,3 +19,5 @@ padding	build	LEV_GPU_PADDING	full,active,wide	wide holds layout fixed at delays
 grid shape	diagnostic	prefix	1..pairs	fixed long-only list; partial result cannot rank as solve	e12
 clock expression	source	patch	static,member	compiler_quirk: matched E12 Ada build, not a runtime option	f
 hybrid crossover	build	LEV_HYBRID_MIN_WORDS	empty,0..65536	empty uses original; ordered big then little cores for three-way	../hybrid
+CPU code alignment	build	solver compiler flags	stock,f32,f64,l32,l64,jcc,jl64	compiler_quirk: Clang 22, jcc and jl64 x86 only; not a solver knob	i-placement
+CPU code placement	diagnostic	link padding	4 distinct addresses	compare linked addresses, not pad bytes; code outside the scan moves too	i-ownership,i-placement

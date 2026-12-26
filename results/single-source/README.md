@@ -19,6 +19,7 @@ pure short lists. [I preflight](i-preflight/) rehearses the specialist compariso
 [Training results](i-training/) test how well individual switches and pairs predict combinations on fresh lists.
 [Scan reduction](i-reduction/) checks which subsets retain those minima and what transfers across machines.
 [Ownership and scheduling](i-ownership/) separates the row and rank maps and checks a link placement effect.
+[CPU placement controls](i-placement/) compare compiler settings across four linked addresses and two schedulers.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with
