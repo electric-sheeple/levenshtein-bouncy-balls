@@ -148,9 +148,9 @@ using Wide = std::uint64_t; // A short pattern fits in one block.
 constexpr Size bits = std::numeric_limits<Wide>::digits;
 constexpr unsigned cpu_width = getArchSimdWidth<Wide>(api::host, deviceKind::cpu);
 
-// Length-sort the short suffix only on mixed lists, always, or never.
-// In all three cases the long prefix is sorted.
-enum class Sort { mixed, all, prefix };
+// Always sort the long prefix. On mixed lists, strips preserves the short
+// suffix when it is large enough for row-bounded jobs.
+enum class Sort { mixed, all, prefix, strips };
 
 // Independent compile-time choices: the useful traversal depends on whether
 // lanes advance together. A standalone build without CMake uses the E9 plan.
@@ -902,6 +902,7 @@ constexpr Plan plan{0, -1, Sort::mixed, true};
 constexpr unsigned lanes = cpu_width == 2 ? 4 : cpu_width;
 constexpr unsigned flat_packs = plan.packs ? plan.packs : cpu_width == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
+constexpr Size min_split = 32;
 constexpr Size first_triple = 4, first_tall = 6, max_height = 16;
 constexpr Size half(Size n) { return divCeil(n, Size{2}); }
 constexpr bool staged(Size h) { return h >= first_tall && h <= max_height; }
@@ -1064,7 +1065,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     Size rows = 0;
     if ((!work.strips.first || bounded) && concurrency > 1) {
         if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
-        else if ((bounded ? work.strips.width() : texts.size()) >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
+        else if ((bounded ? work.strips.width() : texts.size()) >= min_split) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
@@ -1269,6 +1270,7 @@ bool solve(char** input, Triangle result, auto schedule) {
     static const Index lanes = device.getDeviceProperties().warpSize;
     std::vector<Word> words;
     words.reserve(result.count);
+    Size short_count = 0;
     for (Index i = 0; i < result.count; ++i) {
         const auto* p = reinterpret_cast<const Byte*>(input[i]);
         const Size n = std::strlen(input[i]);
@@ -1276,6 +1278,8 @@ bool solve(char** input, Triangle result, auto schedule) {
         if constexpr (!cpu)
             if (n > std::numeric_limits<Index>::max() - lanes * warps::width) return false;
         const bool uniform = n < 2 || std::memcmp(p, p + 1, n - 1) == 0;
+        if constexpr (cpu && packs::plan.sort == Sort::strips)
+            short_count += !uniform && n <= bits;
         words.push_back({p, static_cast<Length>(n), static_cast<std::uint16_t>(i), uniform});
     }
     // CPU tiles settle runs separately. On the GPU, include runs in the
@@ -1289,7 +1293,7 @@ bool solve(char** input, Triangle result, auto schedule) {
                            : gpu.order == WarpPlan::reverse ? Sort::prefix : Sort::mixed;
     if (sort == Sort::all || std::ranges::any_of(ranked, tall)) {
         auto by_length = ranked;
-        if constexpr (sort == Sort::prefix)
+        if (sort == Sort::prefix || (sort == Sort::strips && short_count >= packs::min_split))
             by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
         std::ranges::sort(by_length, std::greater{}, &Word::length);
     }
