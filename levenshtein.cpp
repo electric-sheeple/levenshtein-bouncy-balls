@@ -732,7 +732,7 @@ struct Stripe {
     // Invert the mask lookup: a pattern segment names its owner and bit
     // range. Each worker scores only the stages it holds.
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(const Word& p, Index ordinal, Index stream,
-                                                  Binding binding = {}) const {
+                                                  Binding binding) const {
         const Segment segment = p.segment(ordinal, guarded);
         Position pos{stream, Position::decode(binding.lane).stage, segment.slot};
         long sum = 0;
@@ -791,9 +791,8 @@ struct Stripe {
                 const Seam seam{buffer + live.first, previous - live.first, more};
                 wave.sweep(part.section(live.first, live.size()), acc, seam);
             }
-            for (Index i = 0; i < patterns.size(); ++i) {
-                const Word& p = patterns[i];
-                const long delta = wave.score(p, i, 0, part.binding);
+            wave.scores(Texts::one(text), patterns, part.binding,
+                        [&](const Word&, const Word& p, long delta) ALPAKA_LAMBDA_INLINE {
                 const int total = warp_sum(acc, static_cast<int>(delta));
                 if (more) {
                     prefix += total;
@@ -803,13 +802,13 @@ struct Stripe {
                     const Size gain = Size{x} + text.length - prefix;
                     path.tighten(x, y, gain - Seam::gain(acc, buffer, y, live.end));
                 } else if (!lane) result.put(text, p, prefix + total);
-            }
+            });
         });
     }
 
-    // Invert the mask lookup for every complete result held by this worker.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Texts batch, auto patterns) const {
-        static_assert(local);
+    // The mask lookup in reverse. Each worker contributes its local vertical
+    // differences, whether it owns complete columns or only part of a panel.
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void scores(Texts batch, auto patterns, Binding binding, auto emit) const {
         for (Index t = 0; t < shape.streams; ++t) {
             const Word& text = batch[t];
             auto row = patterns;
@@ -818,9 +817,16 @@ struct Stripe {
             const Size count = row.size() - pattern(shape.streams - 1, 0);
             for (Index i = 0; i < count; ++i) {
                 const Word& p = row[pattern(t, i)];
-                result.put(text, p, text.length + score(p, i, t));
+                emit(text, p, score(p, i, t, binding));
             }
         }
+    }
+
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Texts batch, auto patterns) const {
+        static_assert(local);
+        scores(batch, patterns, {}, [&](const Word& text, const Word& p, long delta) ALPAKA_LAMBDA_INLINE {
+            result.put(text, p, text.length + delta);
+        });
     }
 };
 
