@@ -138,4 +138,31 @@ changing y but helps afterward. `residual_pct` measures how far the joint
 time missed a prediction based on multiplying the individual ratios.
 A large residual is evidence against that model, not proof of a particular
 hardware mechanism. Incomplete squares are never filled from other builds.
+
+## Export a fixed plan
+
+```sh
+python3 bench/scan/export.py build/standalone                   # current defaults
+python3 results/single-source/i-static-plans/designs.py build/plans
+python3 bench/scan/export.py build/example \
+  --omp build/plans/team 4e2f7c63af4cde56 \
+  --cuda build/plans/gpu-layout 47aa4b083d042be6
+```
+
+Only `levenshtein.cpp` and a six-line `CMakeLists.txt` go into the new
+directory. Install the pinned alpaka package and follow the recipe at
+the top of the source. The example illustrates two overrides, **not**
+a recommended winner. Each of `--serial`, `--omp` and `--cuda` accepts
+a current manifest directory and configuration ID; omitted plans retain
+their defaults. The exporter checks the requests against the current
+solver, not the measurements. It prints the three IDs and source hash.
+Different CPU plans are selected at compile time by the alpaka executor;
+OpenMP with one worker still uses the OpenMP plan.
 The duplicated default (`baseline_id`) need not be a corner of the square.
+
+GB10, solver df5f115: the default export (1,024 non-comment code lines)
+and a split export (1,026) matched the corresponding [I1 gate
+fingerprints](../../results/single-source/i-source-audit/builds.tsv).
+The latter kept serial at default and used the `other` settings for
+OpenMP and CUDA. Both CPU modes passed the checker; CUDA was compared
+offline at SM121. No timing inference.
