@@ -18,6 +18,7 @@ Include a [one-byte transition](g1/prefix/) in the CPU scans, not just
 pure short lists. [I preflight](i-preflight/) rehearses the specialist comparison.
 [Training results](i-training/) test how well individual switches and pairs predict combinations on fresh lists.
 [Scan reduction](i-reduction/) checks which subsets retain those minima and what transfers across machines.
+[Ownership and scheduling](i-ownership/) separates the row and rank maps and checks a link placement effect.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with
