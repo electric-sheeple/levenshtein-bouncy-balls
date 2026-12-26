@@ -388,38 +388,28 @@ struct Window {
     }
 };
 
-// A rank selects a pair and the rest of its row. A warp takes just
-// the selected pair. A CPU tile can take the row in a single pack.
+// A row starts at a partner of its owner, wrapping at most once.
 struct PairRow {
     Index owner, first, count;
-
-    ALPAKA_FN_HOST_ACC static PairRow rectangle(Index width, Index rank, Index row = 0, Index column = 0) {
-        const Index offset = rank % width;
-        return {row + rank / width, column + offset, width - offset};
-    }
-
-    // Give each word its next floor(n/2) partners around a circle.
-    // In even groups only the first half owns diametrically opposite
-    // partners. This makes two rectangles, the first a square.
-    ALPAKA_FN_HOST_ACC static PairRow diagonal(Index n, Index rank) {
-        const Index half = n / 2;
-        const Index square = half * half;
-        PairRow arc = rank < square ? rectangle(half, rank) : rectangle((n - 1) / 2, rank - square, half);
-        arc.first = Window::wrap(arc.owner + 1 + arc.first, n);
-        return arc;
-    }
 };
 
-// Own pairs by their later endpoint in ranked order, not by which word
-// becomes the pattern. [a,b) means T(b) minus T(a), where T is a triangle.
+// A band [a,b) owns the pairs added by extending the prefix from a to b.
+// For n = b-a these are one local triangle T(n) and a rectangle a × n.
 struct Band {
     Index first, end;
 
     ALPAKA_FN_HOST_ACC constexpr Index width() const { return end - first; }
     auto slice(std::span<Word> words) const { return words.subspan(first, width()); }
 
-    // T(A+B) minus T(A) = T(B) plus A × B. Only the local triangle
-    // changes granularity: one pair per job, or one strip per later word.
+    // In a circle each word owns its next floor(n/2) partners. Only the
+    // first half owns diametrically opposite pairs when n is even.
+    ALPAKA_FN_HOST_ACC Index degree(Index i) const { return (width() - (i >= width() / 2)) / 2; }
+    ALPAKA_FN_HOST_ACC PairRow row(Index i, Index offset = 0) const {
+        return {first + i, first + Window::wrap(i + 1 + offset, width()), degree(i) - offset};
+    }
+
+    // Compress only the local triangle. A strip covers all earlier local
+    // texts of one word, omitting the empty strip of the first word.
     enum Unit { pair, strip };
     ALPAKA_FN_HOST_ACC constexpr Index diagonal(Unit unit) const {
         return unit == pair ? pairs(width()) : width() - (width() != 0);
@@ -429,12 +419,18 @@ struct Band {
     }
     ALPAKA_FN_HOST_ACC PairRow at(Index rank, Unit unit = pair) const {
         const Index local = diagonal(unit);
-        if (rank >= local) return PairRow::rectangle(width(), rank - local, 0, first);
+        if (rank >= local) {
+            rank -= local;
+            const Index offset = rank % width();
+            return {rank / width(), first + offset, width() - offset};
+        }
         if (unit == strip) return {first + rank + 1, first, rank + 1};
-        auto arc = PairRow::diagonal(width(), rank);
-        arc.owner += first;
-        arc.first += first;
-        return arc;
+        // The first half of the circle is a square. Each half has a
+        // constant degree, so any pair maps directly to its row.
+        const Index half = width() / 2;
+        const Index start = rank < half * half ? 0 : half;
+        rank -= start * half;
+        return row(start + rank / degree(start), rank % degree(start));
     }
 };
 
@@ -1119,10 +1115,9 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
                           && group.front().length == group.back().length;
         const Size step = pair ? 2 : 1;
         const Band circle{0, static_cast<Index>(n)};
-        for (Index rank = 0; rank < circle.count();) {
-            const auto [owner, first, count] = circle.at(rank);
-            tiles.push_back({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
-            rank += step * count;
+        for (Index i = 0; i < n; i += step) {
+            const auto [owner, first, count] = circle.row(i);
+            if (count) tiles.push_back({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
         }
         // Settle all later pairs now. Full packs are patterns against the
         // whole suffix; the leftover texts face height-bounded suffix packs.
