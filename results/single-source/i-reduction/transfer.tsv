@@ -1,0 +1,13 @@
+study	excluded_system	budget	ids	eligible	over_1pct	worst_input	transform	worst_loss_pct
+team	GB10	5	e21219b8fafa7c65,60997706438d0e4f,29721fcfd5fa35ba,4e2f7c63af4cde56,1e2531c62b05662f	42	0	edge1024	letters	0.000000
+team	freyja	5	e21219b8fafa7c65,60997706438d0e4f,29721fcfd5fa35ba,4e2f7c63af4cde56,1e2531c62b05662f	80	0	edge1024	letters	0.000000
+team	i9	5	e21219b8fafa7c65,60997706438d0e4f,29721fcfd5fa35ba,4e2f7c63af4cde56,1e2531c62b05662f	76	0	standard	letters	0.497361
+serial	GB10	3	ae6ee1e1f1abacab,fb5c7e6b97bf9ce1,62e7b8a89cdec5a0	22	0	one1024	letters	0.000000
+serial	freyja	2	ae6ee1e1f1abacab,fb5c7e6b97bf9ce1	22	6	train-short256-1	letters	6.916352
+serial	i9	3	ae6ee1e1f1abacab,fb5c7e6b97bf9ce1,62e7b8a89cdec5a0	22	0	one1024	letters	0.000000
+traversal	GB10	2	4234a8ca63a9c412,97fcba88796c905b	20	1	standard	words	1.552941
+traversal	freyja	2	4234a8ca63a9c412,46605a54fad37e3a	20	1	edge64	letters	1.191043
+traversal	i9	3	4234a8ca63a9c412,1c6252009cc2cee6,97fcba88796c905b	20	0	train-mixed72-1	words	0.112148
+layout	GB10	3	4234a8ca63a9c412,8a0813753878e53b,ed0287e0fa6af55a	20	1	train-mixed72-1	letters	1.050420
+layout	freyja	4	4234a8ca63a9c412,8a0813753878e53b,ed0287e0fa6af55a,47aa4b083d042be6	20	0	one65	letters	0.000000
+layout	i9	3	4234a8ca63a9c412,8a0813753878e53b,47aa4b083d042be6	20	4	train-short1024-1	letters	3.817001

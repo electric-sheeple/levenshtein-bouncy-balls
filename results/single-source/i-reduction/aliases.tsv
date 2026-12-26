@@ -1,0 +1,4 @@
+backend	native_packs	workers	builds	standard	standard-letters	n256	n1024	joint
+omp	8	16	37	7	11	22	22	32
+omp	4	10	37	7	11	26	22	32
+cuda			48	42	42	24	24	47
