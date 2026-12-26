@@ -21,6 +21,7 @@ pure short lists. [I preflight](i-preflight/) rehearses the specialist compariso
 [Ownership and scheduling](i-ownership/) separates the row and rank maps and checks a link placement effect.
 [CPU placement controls](i-placement/) compare compiler settings across four linked addresses and two schedulers.
 [Diagonal cuts](i-simplify/) use the same live suffix for job trimming and packed score extraction.
+[Incoming edges](i-edges/) share score traversal and the next live interval across both sweep directions.
 
 For `gpu-codegen`, also run E10's `long9` and `long16` lists. They cannot
 execute short pairing. Keep compiler version and kernel fingerprints with
