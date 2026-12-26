@@ -1,6 +1,6 @@
 #!/bin/bash
 # Linux, Clang 22, Unix Makefiles. Run from repository root.
-# Usage: bash .../replay.sh primary|transfer|team|team64|paired machine cpu-list
+# Usage: bash .../replay.sh primary|transfer|team|team64|paired|simplify machine cpu-list
 set -euo pipefail
 study=$1
 machine=$2
@@ -9,6 +9,9 @@ mode=serial
 sources=(base)
 lists=(train-short256-1 standard)
 case $study in
+    simplify)
+        sources=(base readable simple cut skip)
+        plans=(stock) ;;
     primary)
         plans=(stock f32 f64 l32 l64)
         if [[ $(uname -m) == x86_64 ]]; then plans+=(jcc jl64); fi ;;
@@ -36,8 +39,10 @@ work=$(mktemp -d build/alignment.XXXXXXXX)
 echo "Work directory: $work"
 cp -r --parents CMakeLists.txt bench/{compare.cmake,compare.cpp,list.hpp} experiments/entries.cmake "$work/"
 echo 'set(lev_base base.cpp)' >> "$work/experiments/entries.cmake"
-git show 7503daf:levenshtein.cpp > "$work/base.cpp"
-if [[ $study == transfer || $study == paired ]]; then git show 8fc0e52:levenshtein.cpp > "$work/readable.cpp"; fi
+declare -A revision=([base]=7503daf [readable]=21294b0 [simple]=57e82dc [cut]=a2c4020 [skip]=8a2ffb0)
+for source in base "${sources[@]}"; do
+    if [[ ! -e $work/$source.cpp ]]; then git show "${revision[$source]}:levenshtein.cpp" > "$work/$source.cpp"; fi
+done
 python3 bench/scan/workloads.py --split train "$work/inputs"
 cp "$third/languages/levenshtein/levenshtein-words.txt" "$work/inputs/standard.txt"
 cd "$work"

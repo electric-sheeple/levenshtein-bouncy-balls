@@ -169,6 +169,14 @@ void check_boundaries() {
     strips[17].append(64, 'x');
     check(strips);
 
+    // Two texts can share a sweep but not a diagonal cut. Sixteen two-byte
+    // patterns fit per slot: one suffix starts at the last segment, the
+    // next at the first segment of the following slot.
+    Words adjacent;
+    for (int i = 0; i < 35; ++i)
+        adjacent.push_back({static_cast<char>('a' + i % 4), static_cast<char>('A' + i / 4)});
+    check(adjacent);
+
     // Adjacent short patterns can end exactly at bit 63, with two guard rows between them.
     // Send long carries through the first and change the matches on either side of the guards.
     for (char c : {'b', static_cast<char>(255)}) {

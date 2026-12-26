@@ -3,7 +3,8 @@ pair ownership	input	derived	columns+strips	nonuniform CPU or full GPU ranked li
 tile capacity	build	LEV_CPU_PACKS	0..8	0 selects 4 packs on two-lane CPU else 8; short strips only	e8
 team granularity	build	LEV_CPU_TEXTS	auto,0,2..65536,bounded	CPU teams; auto adapts at 32 short-only words, bounded also caps mixed strips at 32+ short words	e8,g1/bounded
 short order	build	LEV_CPU_SORT_SHORT	OFF,ON,prefix	short suffix after run peeling; OFF sorts only on mixed lists, ON always, prefix never	e8,g1/prefix
-diagonal trim	build	LEV_CPU_TRIM	OFF,ON	short CPU batches	e8
+diagonal trim	build	LEV_CPU_TRIM	OFF,ON	omit settled patterns before building short CPU masks; output still stops at the diagonal	e8,i-simplify
+packed score range	source	strip view	per-score test,starting index,live suffix	short CPU batches; offsets in the mask table survive a cut	i-simplify
 work assignment	launch	OMP_NUM_THREADS	1..available	team size and ordered places; serial is a distinct build	e8
 mask lifetime	worker	derived	per-group,per-panel,per-strip	group reuse gated on narrow SIMD and at most two workers	frontier
 carry placement	build	derived	local,shuffle,cyclic	columns within a pack; warp panels link through a seam	e-series

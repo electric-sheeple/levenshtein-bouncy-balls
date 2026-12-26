@@ -64,7 +64,7 @@ def summarize(builds, times, out):
     )
     expected = {(run, control) for run in '123' for control in '01'}
     for k in layouts:
-        second = '1' if k[0] in ('primary', 'paired') else '2'
+        second = '1' if k[0] in ('primary', 'paired', 'simplify') else '2'
         for name in ('standard', 'train-short256-' + second):
             for transform in ('words', 'letters'):
                 values, counts, drift = [], [], []
