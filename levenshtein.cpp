@@ -1,7 +1,11 @@
 /**
  * Exact all-pairs byte Levenshtein, using alpaka (electric-sheeple/alpaka 516a0d29b).
- * Link this file to alpaka::alpaka and call alpaka_finalize on its target.
- * The build selects a single backend: serial CPU, OpenMP team or CUDA device.
+ * With alpaka installed, build the distances() library in a fresh directory:
+ *   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # append one set of options below
+ *   cmake --build build
+ * CPU: -DCMAKE_CXX_FLAGS=-march=native (OpenMP; add -Dalpaka_DEP_OMP=OFF for serial)
+ * GPU: -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF
+ *      -Dalpaka_DEP_HWLOC=OFF -DCMAKE_CUDA_ARCHITECTURES=native
  *
  * Split the pair triangle at 64 bytes. A CPU tile takes a row
  * of partners where a warp takes one pair. Short patterns instead share
@@ -144,26 +148,17 @@ using Wide = std::uint64_t; // A short pattern fits in one block.
 constexpr Size bits = std::numeric_limits<Wide>::digits;
 constexpr unsigned cpu_width = getArchSimdWidth<Wide>(api::host, deviceKind::cpu);
 
-// Length-sort the short suffix only on mixed lists, always, or never.
-// In all three cases the long prefix is sorted.
-enum class Sort { mixed, all, prefix };
+// The long prefix is always sorted. On a mixed list, strips preserves the
+// short suffix when it is large enough for row-bounded jobs.
+enum class Sort { mixed, all, prefix, strips };
 
-// Independent compile-time choices: the useful traversal depends on whether
-// lanes advance together. A standalone build without CMake uses the E9 plan.
+// Tune these constants offline. Keep lanes in step on reversed short rows.
 struct WarpPlan {
-    enum Order { length, short_only, reverse } order;
-    enum Pairing { off, mixed_only, equal_stride } pairing;
     unsigned short_unroll, wave_unroll, tail_unroll;
     Index delay;
-    enum Padding { full, active, wide } padding;
+    bool tight;
 };
-#ifdef LEV_GPU_ORDER
-constexpr WarpPlan gpu{WarpPlan::LEV_GPU_ORDER, WarpPlan::LEV_GPU_PAIRING,
-                       LEV_GPU_SHORT_UNROLL, LEV_GPU_WAVE_UNROLL, LEV_GPU_TAIL_UNROLL,
-                       LEV_GPU_DELAY, WarpPlan::LEV_GPU_PADDING};
-#else
-constexpr WarpPlan gpu{WarpPlan::reverse, WarpPlan::off, 4, 32, 4, 1, WarpPlan::full};
-#endif
+constexpr WarpPlan gpu{4, 32, 4, 1, false};
 static_assert(gpu.delay >= 1 && gpu.delay <= 4);
 
 struct Triangle {
@@ -480,20 +475,11 @@ struct Binding {
     Index drain;  // Lag of the last occupied stage across all workers.
 };
 
-// The same stream selects the input bytes and the destination word.
-// Adjacent texts on a CPU; a warp advances by one whole row of lanes.
-struct Texts {
-    Words words;
-    Index stride = 1;
-
-    ALPAKA_FN_HOST_ACC static Texts one(const Word& text) { return {{&text, 1}}; }
-    ALPAKA_FN_HOST_ACC const Word& operator[](Index stream) const { return words[stream * stride]; }
-
-    // Scheduling and execution agree on which equal-length texts share masks.
-    ALPAKA_FN_HOST_ACC Size streams(Size slots, Size lanes) const {
-        return slots <= 2 * lanes && words.size() > stride && (*this)[0].length == (*this)[1].length ? 2 : 1;
-    }
-};
+// CPU lanes share masks for two adjacent equal-length texts.
+ALPAKA_FN_HOST_ACC Words one(const Word& text) { return {&text, 1}; }
+ALPAKA_FN_HOST_ACC Size streams(Words texts, Size slots, Size lanes) {
+    return slots <= 2 * lanes && texts.size() > 1 && texts[0].length == texts[1].length ? 2 : 1;
+}
 
 // A rectangle is a slice of the pattern masks crossed with one or two
 // text intervals. Moving right shifts the text; moving down shifts the masks.
@@ -530,8 +516,6 @@ template<class V, Placement shape, Schedule pace>
 struct Stripe {
     static_assert(shape.streams && shape.local_stages && shape.workers);
     static constexpr bool packed = shape.slots != 0, local = shape.workers == 1;
-    // A broadcast row has a single pattern, entirely above the diagonal.
-    static constexpr bool guarded = packed && host;
     static constexpr Index stages = shape.workers * shape.local_stages;
     static constexpr Index owners = packed ? shape.slots : V::width() / (shape.streams * shape.local_stages);
     static constexpr Size blocks = packed ? shape.streams * owners / V::width() : shape.blocks;
@@ -663,7 +647,7 @@ struct Stripe {
     }
 
     // One staged text or up to two equal-length texts sharing the masks.
-    ALPAKA_FN_HOST_ACC static auto bind(auto table, Texts texts, Binding binding = {}) {
+    ALPAKA_FN_HOST_ACC static auto bind(auto table, Words texts, Binding binding = {}) {
         const Byte* other = shape.streams == 2 ? texts[1].data : nullptr;
         return Fragment{table, texts[0].length, {texts[0].data, other}, binding};
     }
@@ -689,7 +673,7 @@ struct Stripe {
                 // slots. A vertical stack instead advances the block address.
                 const Index base = packed ? Local::at(i, 0) : lane;
                 V live = ~V{};
-                if constexpr (guarded) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
+                if constexpr (packed) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
                 for (Size k = 0; k < pace.bytes; ++k) {
                     const V match = map(base, [&](Position pos) ALPAKA_LAMBDA_INLINE {
                         const auto j = static_cast<std::ptrdiff_t>(t + k) - lag(pos.stage);
@@ -717,7 +701,7 @@ struct Stripe {
     // range. Each worker scores only the stages it holds.
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(const Word& p, Index ordinal, Index stream,
                                                   Binding binding = {}) const {
-        const Segment segment = p.segment(ordinal, guarded);
+        const Segment segment = p.segment(ordinal, packed);
         Position pos{stream, Position::decode(binding.lane).stage, segment.slot};
         long sum = 0;
         for (Index stage = 0; stage < shape.local_stages; ++stage, ++pos.stage) {
@@ -766,7 +750,7 @@ struct Stripe {
             Stripe wave;
             const auto panel = MatchRows<Bits, !local>::scratch(acc, CVec<Index, blocks * stages, owners>{});
             const auto table = panel.filled(acc, count, patterns, used, rows.first);
-            const auto part = bind(table, Texts::one(text), place(rows, lane));
+            const auto part = bind(table, one(text), place(rows, lane));
             const bool more = linked && rows.remaining > capacity;
             if constexpr (!linked) wave.sweep(part, acc);
             else {
@@ -792,13 +776,13 @@ struct Stripe {
     }
 
     // Invert the mask lookup for every complete result held by this worker.
-    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Texts batch, Window patterns, Size count) const {
+    ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Words batch, Window patterns, Size count) const {
         static_assert(local);
         for (Index t = 0; t < shape.streams; ++t) {
             const Word& text = batch[t];
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
-                if (guarded && &p <= &text) continue;
+                if (packed && &p <= &text) continue;
                 result.put(text, p, text.length + score(p, i, t));
             }
         }
@@ -816,20 +800,20 @@ ALPAKA_FN_HOST_ACC void specialize(Size size, auto run) {
 // A row reuses the same masks for every earlier text. SIMD slots may
 // contain several patterns behind guard rows. A warp broadcasts one
 // pattern and distributes the texts across its lanes instead.
-template<class V, Size Slots>
+template<class V, Size Slots = 0>
 ALPAKA_FN_ACC ALPAKA_FN_INLINE void short_row(Acc auto const& acc, Triangle result, Strip strip,
-                                             Alphabet used = {}, bool pair = true) {
+                                             Alphabet used = {}) {
     constexpr Index stride = lanes_of<ALPAKA_TYPEOF(acc)>;
     constexpr unsigned unroll = stride == 1 ? 2 : gpu.short_unroll;
     const Index lane = warp::getLaneIdx(acc);
     const auto [texts, patterns] = strip;
-    const auto row = MatchRows<Wide>::scratch(acc, CVec<Index, 1, Slots>{});
+    const auto row = MatchRows<Wide>::scratch(acc, CVec<Index, 1, Slots ? Slots : 1>{});
     const auto table = row.filled(acc, patterns.size(), Window{patterns}, used);
     for (Index i = lane; i < texts.size();) {
-        // Pairing reuses masks but can pull warp lanes out of step on stores.
-        const Texts batch{texts.subspan(i), stride};
-        const Size n = pair ? batch.streams(Slots, V::width()) : 1;
-        specialize<1, 2>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
+        const Words batch = texts.subspan(i);
+        // Zero slots: a single broadcast pattern is an ordinary one-block column.
+        const Size n = Slots ? streams(batch, Slots, V::width()) : 1;
+        specialize<1, Slots ? 2 : 1>(n, [&]<Size N>() ALPAKA_LAMBDA_INLINE {
             Stripe<V, Placement{.slots = Slots, .streams = N}, Schedule{.unroll = unroll}> stripe;
             stripe.sweep(stripe.bind(table, batch));
             stripe.finish(result, batch, {patterns}, patterns.size());
@@ -873,18 +857,13 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void count_runs(Acc auto const& acc, Triangle res
 namespace packs {
 using Bits = Wide;
 // Tile capacity and job size are independent. Zero packs selects the native
-// heuristic; a negative text cap selects adaptive jobs, zero the byte budget.
+// heuristic. Texts: -1 auto, -2 also cap mixed lists, 0 bytes only, >=2 fixed.
 struct Plan {
     unsigned packs;
     int texts;
     Sort sort;
-    bool trim;
 };
-#ifdef LEV_CPU_PACKS
-constexpr Plan plan{LEV_CPU_PACKS, LEV_CPU_TEXTS, Sort{LEV_CPU_SORT_SHORT}, LEV_CPU_TRIM};
-#else
-constexpr Plan plan{0, -1, Sort::mixed, true};
-#endif
+constexpr Plan plan{0, -1, Sort::mixed};
 
 // Width and tile budgets are heuristics measured on Ryzen 9950X3D, i9-10980XE
 // and DGX Spark. Register pressure and microarchitecture matter as well as width.
@@ -892,6 +871,7 @@ constexpr Plan plan{0, -1, Sort::mixed, true};
 constexpr unsigned lanes = cpu_width == 2 ? 4 : cpu_width;
 constexpr unsigned flat_packs = plan.packs ? plan.packs : cpu_width == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
+constexpr Size min_split = 32;
 constexpr Size first_triple = 4, first_tall = 6, max_height = 16;
 constexpr Size half(Size n) { return divCeil(n, Size{2}); }
 constexpr bool staged(Size h) { return h >= first_tall && h <= max_height; }
@@ -955,7 +935,7 @@ struct Tile {
         if (!hit) layout.filled(acc, keep ? width : slots + half_pack, keep ? Window{group} : patterns, used);
         const Masks table = layout.shifted(keep ? patterns.first : 0);
         if constexpr (can_split)
-            if (half_pack) return columns<1, true>({texts}, table, result);
+            if (half_pack) return columns<1, true>(texts, table, result);
 
         // For disjoint alphabets substitution plus length change is optimal.
         const bool test = cpu_width == 2 && staged(height) && texts.size() > 1;
@@ -964,12 +944,12 @@ struct Tile {
             if (test && std::ranges::none_of(text.bytes(), present)) {
                 for (Index i = 0; i < slots; ++i) result.retain(patterns[i], text);
             } else if (cpu_width <= 2 && height >= first_triple && height < first_tall)
-                columns<3>(Texts::one(text), table, result);
-            else columns<(cpu_width > 2 ? 1 : 2)>(Texts::one(text), table, result);
+                columns<3>(one(text), table, result);
+            else columns<(cpu_width > 2 ? 1 : 2)>(one(text), table, result);
     }
 
     template<Size Steps, bool Dual = false>
-    void columns(Texts batch, Masks table, Triangle result) const {
+    void columns(Words batch, Masks table, Triangle result) const {
         static thread_local std::vector<State> state;
         state.assign(height, State{});
         const bool prune = Dual || (cpu_width <= 2 && staged(height));
@@ -1052,7 +1032,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     Size rows = 0;
     if ((!work.strips.first || bounded) && concurrency > 1) {
         if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
-        else if ((bounded ? work.strips.width() : texts.size()) >= 32) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
+        else if ((bounded ? work.strips.width() : texts.size()) >= min_split) rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
     std::vector<Tile> tiles;
     tiles.reserve(2 * words.size());
@@ -1072,12 +1052,12 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
                 const Size end = bounded && tile.height == 1 && rows ? std::min(batch.size(), rows) : batch.size();
                 while (n < end && bytes + batch[n].length <= budget) bytes += batch[n++].length;
             }
-            if (tile.height == 1 && n == 1) n = Texts{batch}.streams(tile.slots, lanes);
+            if (tile.height == 1 && n == 1) n = streams(batch, tile.slots, lanes);
             axis = batch.first(n);
             tiles.push_back(tile);
             // The last pattern follows the last text. Only the last batch.size()
             // patterns can still be above the diagonal. Keep their slot numbers.
-            if (plan.trim && tile.height == 1) {
+            if (tile.height == 1) {
                 auto& group = tiles.back().patterns.group;
                 group = group.last(std::min(group.size(), batch.size()));
             }
@@ -1183,9 +1163,7 @@ struct Jobs {
             arc = PairRow::rectangle(strips.width(), rank - columns.count() + 1, 0, strips.first);
             if (!arc.owner) {
                 const Strip strip = Strip::before(words + strips.first, {words + arc.first, 1});
-                const bool pair = gpu.pairing == WarpPlan::equal_stride ||
-                                  (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
-                return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
+                return short_row<Simd<Wide, 1>>(acc, result, strip);
             }
             --arc.owner;
         }
@@ -1211,11 +1189,9 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
     // leading guard. Between words only active stages need zeroes; the
     // same gap covers the drain. Short-only lists need just a terminator.
     const Index longest = words.front().length;
-    // Keep word addresses fixed when comparing one and two ticks, never under-pad a longer delay.
-    constexpr Index budget = gpu.padding == WarpPlan::wide ? std::max(Index{2}, gpu.delay) : gpu.delay;
-    const Index guard = lanes * budget;
+    const Index guard = lanes * gpu.delay;
     Index gap = guard;
-    if constexpr (gpu.padding == WarpPlan::active)
+    if constexpr (gpu.tight)
         gap = work.strips.first ? drain(longest, width, lanes, gpu.delay) : 1;
     Size bytes = table + guard, tall = 0;
     for (const Word& word : words) {
@@ -1232,8 +1208,7 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
 
     // Reverse the short triangle, not the caller's indices. For input-ordered
     // strips the pattern now fixes the output row; text lanes walk along it.
-    if (gpu.order == WarpPlan::reverse || (gpu.order == WarpPlan::short_only && !work.strips.first))
-        std::ranges::reverse(work.strips.slice(words));
+    std::ranges::reverse(work.strips.slice(words));
     // Rebase the disposable records in place.
     Byte* pos = std::fill_n(packed.data() + table, guard, Byte{});
     for (Word& word : words) {
@@ -1276,11 +1251,10 @@ bool solve(char** input, Triangle result, auto schedule) {
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     // Ordering short words also changes the locality of their output stores.
     // Preserve their order here, not necessarily through run peeling or packing.
-    constexpr Sort sort = cpu ? packs::plan.sort : gpu.order == WarpPlan::length ? Sort::all
-                           : gpu.order == WarpPlan::reverse ? Sort::prefix : Sort::mixed;
+    constexpr Sort sort = cpu ? packs::plan.sort : Sort::prefix;
     if (sort == Sort::all || columns) {
         auto by_length = ranked;
-        if constexpr (sort == Sort::prefix)
+        if (sort == Sort::prefix || (sort == Sort::strips && ranked.size() - columns >= packs::min_split))
             by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
         std::ranges::sort(by_length, std::greater{}, &Word::length);
     }
