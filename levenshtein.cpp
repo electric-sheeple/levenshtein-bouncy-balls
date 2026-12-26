@@ -340,6 +340,10 @@ using Masks = MatchRows<Bits>;
 // and DGX Spark. Register pressure and microarchitecture matter as well as width.
 // On a two-lane CPU, advance two independent registers per pack.
 constexpr unsigned lanes = cpu_width == 2 ? 4 : cpu_width;
+// A half pack can stage one text. Only wide circular groups can pair two;
+// partial rectangles always get one text, even with a single worker.
+constexpr bool can_split = cpu_width >= 4 && lanes % 2 == 0;
+constexpr bool pair_columns = can_split && cpu_width >= 8;
 constexpr unsigned flat_packs = plan.packs ? plan.packs : cpu_width == 2 ? 4 : 8;
 static_assert(flat_packs * lanes - 1 <= std::numeric_limits<Byte>::max());
 constexpr Size first_triple = 4, first_tall = 6, max_height = 16;
@@ -456,7 +460,7 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         const Size n = group.size(), height = blocks(group.front().length);
         // For an odd group each owner has the same number of pairs. Two adjacent
         // half packs can advance together if all columns have the same height and length.
-        const bool pair = cpu_width >= 8 && n % 2 != 0 && n <= lanes + 1 && staged(height)
+        const bool pair = pair_columns && n % 2 != 0 && n <= lanes + 1 && staged(height)
                           && group.front().length == group.back().length;
         const Size step = pair ? 2 : 1;
         const Band circle{0, static_cast<Index>(n)};
@@ -1000,7 +1004,6 @@ void Tile::scan(Acc auto const& acc, Triangle result, Words* cache) const {
     if (!height) return count_runs(acc, result, patterns, texts);
 
     // A half pack uses the spare lanes for a second stage or text.
-    constexpr bool can_split = cpu_width >= 4 && lanes % 2 == 0;
     const bool half_pack = can_split && staged(height) && slots <= lanes / 2;
     // A whole group covers every window and text alphabet. Invalidate
     // its key before any other use of this worker's scratch.
@@ -1026,7 +1029,7 @@ void Tile::scan(Acc auto const& acc, Triangle result, Words* cache) const {
     const Masks layout = Masks::scratch(acc, Vec{keep ? blocks(patterns.front().length) : height, width});
     if (!hit) layout.fill(acc, keep ? Window{patterns, 0, width} : window(half_pack), used);
     const Masks table = layout.shifted(keep ? first : 0);
-    if constexpr (can_split)
+    if constexpr (pair_columns)
         if (half_pack) return columns<1, true>({texts}, table, result);
 
     // For disjoint alphabets substitution plus length change is optimal.

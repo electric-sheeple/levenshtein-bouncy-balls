@@ -62,6 +62,7 @@ int main() {
     ranks();
     std::mt19937 rng{20261226};
     Size cases = 0, stores = 0, excluded = 0;
+    Size singles = 0, paired = 0;
     auto test = [&](Index tall, Index short_count, Index runs, bool equal, Index first, Index end, Size workers) {
         const Index n = tall + short_count + runs;
         std::vector<std::string> strings;
@@ -86,6 +87,15 @@ int main() {
             // Each logical worker runs sequentially. Inspect real output stores, not tile bounds.
             if (end) work = work.without({first, end});
             packs::schedule(all, words, work, workers, [&](Size blocks, auto jobs) {
+                // Check the scheduler's contract independently of scan's compiled paths.
+                for (const auto& tile : jobs.tiles) {
+                    if (!packs::staged(tile.height) || tile.slots > packs::lanes / 2) continue;
+                    if (tile.texts.size() == 1) ++singles;
+                    else {
+                        assert(tile.texts.size() == 2 && tile.texts[0].length == tile.texts[1].length);
+                        ++paired;
+                    }
+                }
                 if (blocks) launch(blocks, jobs);
             });
         });
@@ -122,6 +132,8 @@ int main() {
             test(5, n, 7, true, 3, 10, workers);
         }
     }
-    std::cout << "width " << cpu_width << ": " << cases << " schedules, " << stores
+    assert(singles && (paired != 0) == (cpu_width >= 8));
+    std::cout << "width " << cpu_width << ": " << singles << " single and " << paired
+              << " paired half packs in staging range; " << cases << " schedules, " << stores
               << " single stores, " << excluded << " excluded pairs checked\n";
 }
