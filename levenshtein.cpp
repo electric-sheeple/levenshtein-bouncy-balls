@@ -252,9 +252,17 @@ struct MatchRows {
     ALPAKA_FN_HOST_ACC Block* at(Length block, Index slot) const { return base + block * width + slot; }
     ALPAKA_FN_HOST_ACC MatchRows shifted(Size offset) const { return {base + offset, blocks, width}; }
 
+    // Static shapes share this entry after scratch allocation. Runtime
+    // columns inline fill at the one cache-miss site, not at every height.
+    ALPAKA_FN_ACC MatchRows filled(Acc auto const& acc, auto patterns, Alphabet used, Length start = 0) const {
+        fill(acc, patterns, used, start);
+        return *this;
+    }
+
     // Clear by bank, then distribute (pattern, block) pairs. A worker
     // scans its own blocks in order; one warp can split a column by block.
-    ALPAKA_FN_ACC MatchRows filled(Acc auto const& acc, auto patterns, Alphabet used, Length start = 0) const {
+    ALPAKA_FN_ACC ALPAKA_FN_INLINE void fill(Acc auto const& acc, auto patterns, Alphabet used,
+                                             Length start = 0) const {
         constexpr unsigned bits = std::numeric_limits<Block>::digits;
         constexpr Index step = lanes_of<ALPAKA_TYPEOF(acc)>;
         const Index lane = warp::getLaneIdx(acc);
@@ -298,7 +306,6 @@ struct MatchRows {
             }
         }
         if constexpr (!split && step > 1) onAcc::syncBlockThreads(acc);
-        return *this;
     }
 
     ALPAKA_FN_HOST_ACC Block get(Byte c, Length block, Index slot) const {
@@ -439,13 +446,19 @@ struct PairDomain {
     }
 };
 
-// A strip owns the earlier texts of one or more adjacent short patterns.
-// The last pattern sets the extent; finish clips each column at its diagonal.
+// A strip crosses two ranges of words. On a short triangle the last
+// pattern sets the text extent. Each text owns only the patterns after it.
 struct Strip {
     Words texts, patterns;
 
     ALPAKA_FN_HOST_ACC static Strip before(const Word* start, Words columns) {
         return {{start, &columns.back()}, columns};
+    }
+
+    // Both spans belong to the same ranked list. Cutting at the diagonal
+    // preserves slot and bit offsets, even when a slot is only partly live.
+    ALPAKA_FN_HOST_ACC static Index settled(const Word& text, Words columns) {
+        return std::max(columns.data(), &text + 1) - columns.data();
     }
 };
 
@@ -797,13 +810,14 @@ struct Stripe {
     // Invert the mask lookup for every complete result held by this worker.
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE void finish(Triangle result, Texts batch, auto patterns) const {
         static_assert(local);
-        // A second circular stream shares all but one column with the first.
-        const Size count = patterns.size() - pattern(shape.streams - 1, 0);
         for (Index t = 0; t < shape.streams; ++t) {
             const Word& text = batch[t];
-            for (Index i = 0; i < count; ++i) {
+            Index first = 0;
+            if constexpr (guarded) first = Strip::settled(text, patterns);
+            // The second circular stream needs one extra mask, not one extra score.
+            const Size count = patterns.size() - pattern(shape.streams - 1, 0);
+            for (Index i = first; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
-                if (guarded && &p <= &text) continue;
                 result.put(text, p, text.length + score(p, i, t));
             }
         }
@@ -910,7 +924,7 @@ using Columns = Stripe<Pack, Placement{.blocks = Rows, .streams = Dual ? 2u : 1u
 
 // A CPU tile adds a placement to the same strip a warp can take directly.
 // Columns occupy one slot each. Packed slots can hold several short patterns;
-// runs use no slots. Only a circular column window needs a starting offset.
+// runs use no slots. Long columns can start anywhere in their group.
 struct Tile : Strip {
     Size slots = patterns.size(), first = 0;
     Size height = slots ? blocks(window().bounds().front().length) : 0;
@@ -928,17 +942,16 @@ struct Tile : Strip {
     }
 
     void scan(Acc auto const& acc, Triangle result, Words* cache) const {
-        const Words group = patterns;
-        if (!height) return count_runs(acc, result, group, texts);
+        if (!height) return count_runs(acc, result, patterns, texts);
 
         // A half pack uses the spare lanes for a second stage or text.
         constexpr bool can_split = cpu_width >= 4 && lanes % 2 == 0;
         const bool half_pack = can_split && staged(height) && slots <= lanes / 2;
         // A whole group covers every window and text alphabet. Invalidate
         // its key before any other use of this worker's scratch.
-        const bool keep = cache && !half_pack && staged(height) && group.size() >= lanes;
-        const bool hit = keep && cache->data() == group.data() && cache->size() == group.size();
-        if (cache) *cache = keep ? group : Words{};
+        const bool keep = cache && !half_pack && staged(height) && patterns.size() >= lanes;
+        const bool hit = keep && cache->data() == patterns.data() && cache->size() == patterns.size();
+        if (cache) *cache = keep ? patterns : Words{};
         const Alphabet used = keep ? Alphabet{1, 255} : alphabet(texts);
 
         if (height == 1)
@@ -954,9 +967,9 @@ struct Tile : Strip {
 
         // A retained group repeats its first few columns to cover the wrap.
         // Two adjacent texts need only one extra column.
-        const Size width = keep ? group.size() + lanes - 1 : half_pack ? lanes / 2 + 1 : lanes;
-        const Masks layout = Masks::scratch(acc, Vec{keep ? blocks(group.front().length) : height, width});
-        if (!hit) layout.filled(acc, keep ? Window{group, 0, width} : window(half_pack), used);
+        const Size width = keep ? patterns.size() + lanes - 1 : half_pack ? lanes / 2 + 1 : lanes;
+        const Masks layout = Masks::scratch(acc, Vec{keep ? blocks(patterns.front().length) : height, width});
+        if (!hit) layout.fill(acc, keep ? Window{patterns, 0, width} : window(half_pack), used);
         const Masks table = layout.shifted(keep ? first : 0);
         if constexpr (can_split)
             if (half_pack) return columns<1, true>({texts}, table, result);
@@ -1104,8 +1117,8 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         for (Words rest = axis; !rest.empty();) {
             Size n = limit.fit(rest);
             if (tile.height == 1 && n == 1) n = Texts{rest}.streams(tile.slots, lanes);
-            if (plan.trim && tile.height == 1 && tile.patterns.size() > rest.size())
-                tile.patterns = tile.patterns.last(rest.size());
+            if (plan.trim && tile.height == 1)
+                tile.patterns = tile.patterns.subspan(Strip::settled(rest.front(), tile.patterns));
             axis = take(rest, n);
             tiles.push_back(tile);
         }
