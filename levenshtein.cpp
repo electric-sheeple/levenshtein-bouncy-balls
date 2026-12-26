@@ -1,7 +1,11 @@
 /**
  * Exact all-pairs byte Levenshtein, using alpaka (electric-sheeple/alpaka 516a0d29b).
- * Link this file to alpaka::alpaka and call alpaka_finalize on its target.
- * The build selects a single backend: serial CPU, OpenMP team or CUDA device.
+ * With alpaka installed, build the distances() library in a fresh directory:
+ *   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # append one set of options below
+ *   cmake --build build
+ * CPU: -DCMAKE_CXX_FLAGS=-march=native (OpenMP; add -Dalpaka_DEP_OMP=OFF for serial)
+ * GPU: -Dalpaka_DEP_CUDA=ON -Dalpaka_DEP_OMP=OFF -Dalpaka_HOST_Cpu=OFF
+ *      -Dalpaka_DEP_HWLOC=OFF -DCMAKE_CUDA_ARCHITECTURES=native
  *
  * Split the pair triangle at 64 bytes. A CPU tile takes a row
  * of partners where a warp takes one pair. Short patterns instead share
