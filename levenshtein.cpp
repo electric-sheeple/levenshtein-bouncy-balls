@@ -1049,6 +1049,72 @@ struct Jobs {
     }
 };
 
+// Partition the long triangle from the front. Each cut owns the local
+// circle and its rectangle against the rest. A circle already fits one
+// tile per row; the rectangle still needs a text budget.
+ALPAKA_FN_INLINE void partition_columns(Words remaining, auto emit, auto& enqueue) {
+    // Take a bounded prefix spanning at most four heights. In a staged
+    // pack even the shortest pattern must fill the entire first stage.
+    auto take = [](Words& rest, Size cap) {
+        const Size height = blocks(rest.front().length);
+        const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
+        Size n = 1;
+        while (n < rest.size() && n < cap && blocks(rest[n].length) >= lower) ++n;
+        return std::exchange(rest, rest.subspan(n)).first(n);
+    };
+    while (!remaining.empty()) {
+        // At most one circular pack of partners per text.
+        const Words group = take(remaining, 2 * lanes + 1);
+        const Size n = group.size(), height = blocks(group.front().length);
+        // For an odd group each owner has the same number of pairs. Two adjacent
+        // half packs can advance together if all columns have the same height and length.
+        const bool pair = cpu_width >= 8 && n % 2 != 0 && n <= lanes + 1 && staged(height)
+                          && group.front().length == group.back().length;
+        const Size step = pair ? 2 : 1;
+        const Band circle{0, static_cast<Index>(n)};
+        for (Index i = 0; i < n; i += step) {
+            const auto [owner, first, count] = circle.row(i);
+            if (count) emit({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
+        }
+        // Settle all later pairs now. Full packs are patterns against the
+        // whole suffix; the leftover texts face height-bounded suffix packs.
+        const Size full = n / lanes * lanes;
+        for (Size k = 0; k < full; k += lanes) enqueue({remaining, {group, k}});
+        for (Words suffix = remaining; full < n && !suffix.empty();)
+            enqueue({group.subspan(full), {take(suffix, lanes)}});
+    }
+}
+
+// Each strip owns its patterns against earlier texts, including the long prefix.
+ALPAKA_FN_INLINE void partition_strips(std::span<Word> shorts, const Word* start, Size concurrency,
+                                      bool mixed, auto& enqueue) {
+    // Place each short pattern in the first slot with enough free rows.
+    // Two guard bits stop addition carries and reset both horizontal differences.
+    // A partner's rows remain texts for later strips.
+    while (!shorts.empty()) {
+        std::array<Byte, flat_packs * lanes> next{};
+        // A shorter pattern may still fit after a spill. Move each fit to
+        // the front without disturbing the order of the skipped patterns.
+        // Each non-run needs at least two bytes plus the two guard rows.
+        constexpr Size lookahead = flat_packs * lanes * ((bits + 2) / 4);
+        Word* split = shorts.data();
+        for (Word& p : shorts.first(std::min(lookahead, shorts.size()))) {
+            const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
+            if (slot == next.end()) continue;
+            p.slot = slot - next.begin();
+            p.offset = std::exchange(*slot, *slot + p.length + 2);
+            std::rotate(split, &p, &p + 1);
+            ++split;
+        }
+        const Size used = std::ranges::find(next, Byte{}) - next.begin();
+        const Strip strip = Strip::before(start, {shorts.data(), split});
+        shorts = shorts.subspan(strip.patterns.size());
+        // More independent columns per text mean fewer bytes per tile.
+        const Size limit = cpu_width == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
+        enqueue({strip.texts, {strip.patterns}, used, 1}, concurrency == 1 ? ~Size{} : limit);
+    }
+}
+
 void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurrency, auto launch) {
     // With one worker there is no reason to split a pack's texts across tiles.
     // With many workers, cap the bytes per tile to keep the longest jobs short.
@@ -1096,62 +1162,8 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
         }
     };
 
-    // Take a bounded prefix spanning at most four heights. In a staged
-    // pack even the shortest pattern must fill the entire first stage.
-    auto take = [](Words& rest, Size cap) {
-        const Size height = blocks(rest.front().length);
-        const Size lower = height < first_tall ? 2 : std::max(first_tall, height - 3);
-        Size n = 1;
-        while (n < rest.size() && n < cap && blocks(rest[n].length) >= lower) ++n;
-        return std::exchange(rest, rest.subspan(n)).first(n);
-    };
-    for (Words remaining = work.columns.slice(texts); !remaining.empty();) {
-        // At most one circular pack of partners per text.
-        const Words group = take(remaining, 2 * lanes + 1);
-        const Size n = group.size(), height = blocks(group.front().length);
-        // For an odd group each owner has the same number of pairs. Two adjacent
-        // half packs can advance together if all columns have the same height and length.
-        const bool pair = cpu_width >= 8 && n % 2 != 0 && n <= lanes + 1 && staged(height)
-                          && group.front().length == group.back().length;
-        const Size step = pair ? 2 : 1;
-        const Band circle{0, static_cast<Index>(n)};
-        for (Index i = 0; i < n; i += step) {
-            const auto [owner, first, count] = circle.row(i);
-            if (count) tiles.push_back({group.subspan(owner, std::min(step, n - owner)), {group, first}, count});
-        }
-        // Settle all later pairs now. Full packs are patterns against the
-        // whole suffix; the leftover texts face height-bounded suffix packs.
-        const Size full = n / lanes * lanes;
-        for (Size k = 0; k < full; k += lanes) enqueue({remaining, {group, k}});
-        for (Words suffix = remaining; full < n && !suffix.empty();)
-            enqueue({group.subspan(full), {take(suffix, lanes)}});
-    }
-
-    // Place each short pattern in the first slot with enough free rows.
-    // Two guard bits stop addition carries and reset both horizontal differences.
-    // A partner's rows remain texts for later strips.
-    for (auto shorts = work.strips.slice(texts); !shorts.empty();) {
-        std::array<Byte, flat_packs * lanes> next{};
-        // A shorter pattern may still fit after a spill. Move each fit to
-        // the front without disturbing the order of the skipped patterns.
-        // Each non-run needs at least two bytes plus the two guard rows.
-        constexpr Size lookahead = flat_packs * lanes * ((bits + 2) / 4);
-        Word* split = shorts.data();
-        for (Word& p : shorts.first(std::min(lookahead, shorts.size()))) {
-            const auto slot = std::ranges::find_if(next, [&](Byte b) { return b + p.length <= bits; });
-            if (slot == next.end()) continue;
-            p.slot = slot - next.begin();
-            p.offset = std::exchange(*slot, *slot + p.length + 2);
-            std::rotate(split, &p, &p + 1);
-            ++split;
-        }
-        const Size used = std::ranges::find(next, Byte{}) - next.begin();
-        const Strip strip = Strip::before(texts.data(), {shorts.data(), split});
-        shorts = shorts.subspan(strip.patterns.size());
-        // More independent columns per text mean fewer bytes per tile.
-        const Size limit = cpu_width == 2 ? (mixed ? 160 : 384) : used > 2 * lanes ? 640 : 1024;
-        enqueue({strip.texts, {strip.patterns}, used, 1}, concurrency == 1 ? ~Size{} : limit);
-    }
+    partition_columns(work.columns.slice(texts), [&](Tile tile) { tiles.push_back(tile); }, enqueue);
+    partition_strips(work.strips.slice(texts), texts.data(), concurrency, mixed, enqueue);
     // Runs precede the ranked words, even if this team owns just a prefix.
     const Words runs{words.data(), texts.data()};
     if (!runs.empty()) enqueue({words, {runs}, 0});
