@@ -157,23 +157,31 @@ constexpr unsigned cpu_width = getArchSimdWidth<Wide>(api::host, deviceKind::cpu
 
 // Length-sort the short suffix only on mixed lists, always, or never.
 // In all three cases the long prefix is sorted.
-enum class Sort { mixed, all, prefix };
+enum class Sort { mixed = 0, all = 1, prefix = 2 };
 
 // Independent compile-time choices: the useful traversal depends on whether
 // lanes advance together. A standalone build without CMake uses the E9 plan.
+enum class Order { length, short_only, reverse };
+enum class Pairing { off, mixed_only, equal_stride };
+enum class Padding { full, active, wide };
+
 struct WarpPlan {
-    enum Order { length, short_only, reverse } order;
-    enum Pairing { off, mixed_only, equal_stride } pairing;
+    Order order;
+    Pairing pairing;
     unsigned short_unroll, wave_unroll, tail_unroll;
     Index delay;
-    enum Padding { full, active, wide } padding;
+    Padding padding;
+
+    constexpr Sort sort() const {
+        return order == Order::length ? Sort::all : order == Order::reverse ? Sort::prefix : Sort::mixed;
+    }
 };
 #ifdef LEV_GPU_ORDER
-constexpr WarpPlan gpu{WarpPlan::LEV_GPU_ORDER, WarpPlan::LEV_GPU_PAIRING,
+constexpr WarpPlan gpu{Order::LEV_GPU_ORDER, Pairing::LEV_GPU_PAIRING,
                        LEV_GPU_SHORT_UNROLL, LEV_GPU_WAVE_UNROLL, LEV_GPU_TAIL_UNROLL,
-                       LEV_GPU_DELAY, WarpPlan::LEV_GPU_PADDING};
+                       LEV_GPU_DELAY, Padding::LEV_GPU_PADDING};
 #else
-constexpr WarpPlan gpu{WarpPlan::reverse, WarpPlan::off, 4, 32, 4, 1, WarpPlan::full};
+constexpr WarpPlan gpu{Order::reverse, Pairing::off, 4, 32, 4, 1, Padding::full};
 #endif
 static_assert(gpu.delay >= 1 && gpu.delay <= 4);
 
@@ -420,21 +428,21 @@ struct Band {
 
     // Compress only the local triangle. A strip covers all earlier local
     // texts of one word, omitting the empty strip of the first word.
-    enum Unit { pair, strip };
+    enum class Unit { pair, strip };
     ALPAKA_FN_HOST_ACC constexpr Index diagonal(Unit unit) const {
-        return unit == pair ? pairs(width()) : width() - (width() != 0);
+        return unit == Unit::pair ? pairs(width()) : width() - (width() != 0);
     }
-    ALPAKA_FN_HOST_ACC constexpr Index count(Unit unit = pair) const {
+    ALPAKA_FN_HOST_ACC constexpr Index count(Unit unit = Unit::pair) const {
         return diagonal(unit) + first * width();
     }
-    ALPAKA_FN_HOST_ACC PairRow at(Index rank, Unit unit = pair) const {
+    ALPAKA_FN_HOST_ACC PairRow at(Index rank, Unit unit = Unit::pair) const {
         const Index local = diagonal(unit);
         if (rank >= local) {
             rank -= local;
             const Index offset = rank % width();
             return {rank / width(), first + offset, width() - offset};
         }
-        if (unit == strip) return {first + rank + 1, first, rank + 1};
+        if (unit == Unit::strip) return {first + rank + 1, first, rank + 1};
         // The first half of the circle is a square. Each half has a
         // constant degree, so any pair maps directly to its row.
         const Index half = width() / 2;
@@ -906,18 +914,26 @@ ALPAKA_FN_ACC ALPAKA_FN_INLINE void count_runs(Acc auto const& acc, Triangle res
 
 namespace packs {
 using Bits = Wide;
-// Tile capacity and job size are independent. Zero packs selects the native
-// heuristic; a negative text cap selects adaptive jobs, zero the byte budget.
+// Tile capacity and job size are independent. Only a fixed job has a row count.
+enum class JobSize { adaptive, bounded, bytes, fixed };
 struct Plan {
-    unsigned packs;
-    int texts;
+    unsigned packs; // Zero selects the native heuristic.
+    JobSize jobs;
+    Size rows;
     Sort sort;
     bool trim;
 };
 #ifdef LEV_CPU_PACKS
-constexpr Plan plan{LEV_CPU_PACKS, LEV_CPU_TEXTS, Sort{LEV_CPU_SORT_SHORT}, LEV_CPU_TRIM};
+// Decode the tuner's signed values here, not in the scheduler.
+constexpr JobSize job_size(int cap) {
+    if (cap == -2) return JobSize::bounded;
+    if (cap == -1) return JobSize::adaptive;
+    return cap == 0 ? JobSize::bytes : JobSize::fixed;
+}
+constexpr Plan plan{LEV_CPU_PACKS, job_size(LEV_CPU_TEXTS), static_cast<Size>(std::max(0, LEV_CPU_TEXTS)),
+                    Sort{LEV_CPU_SORT_SHORT}, LEV_CPU_TRIM};
 #else
-constexpr Plan plan{0, -1, Sort::mixed, true};
+constexpr Plan plan{0, JobSize::adaptive, 0, Sort::mixed, true};
 #endif
 
 // Width and tile budgets are heuristics measured on Ryzen 9950X3D, i9-10980XE
@@ -1165,9 +1181,9 @@ void schedule(Words words, std::span<Word> texts, PairDomain work, Size concurre
     // the row cap replaces the byte budget; in mixed bands it can tighten it.
     const bool full = work.strips.first == 0;
     Size rows = 0;
-    if (concurrency > 1 && (full || plan.texts == -2)) {
-        if constexpr (plan.texts >= 0) rows = static_cast<Size>(plan.texts);
-        else if (work.strips.width() >= 32)
+    if (concurrency > 1 && (full || plan.jobs == JobSize::bounded)) {
+        if constexpr (plan.jobs == JobSize::fixed) rows = plan.rows;
+        else if (plan.jobs != JobSize::bytes && work.strips.width() >= 32)
             rows = std::clamp(texts.size() / concurrency, Size{16}, Size{32});
     }
     const bool cap_bytes = concurrency > 1 && (!full || !rows);
@@ -1214,11 +1230,11 @@ struct Jobs {
                             Schedule{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
         const Band columns{covered, strips.first};
         const Index split = columns.count();
-        const auto arc = rank < split ? columns.at(rank) : strips.at(rank - split, Band::strip);
+        const auto arc = rank < split ? columns.at(rank) : strips.at(rank - split, Band::Unit::strip);
         if (arc.owner >= strips.first) {
             const Strip strip = Strip::before(words + arc.first, {words + arc.owner, 1});
-            const bool pair = gpu.pairing == WarpPlan::equal_stride ||
-                              (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
+            const bool pair = gpu.pairing == Pairing::equal_stride ||
+                              (gpu.pairing == Pairing::mixed_only && strips.first != 0);
             return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
         }
         const Index a = std::min(arc.owner, arc.first), b = std::max(arc.owner, arc.first);
@@ -1244,17 +1260,17 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
     // same gap covers the drain. Short-only lists need just a terminator.
     const Index longest = words.front().length;
     // Keep word addresses fixed when comparing one and two ticks, never under-pad a longer delay.
-    constexpr Index budget = gpu.padding == WarpPlan::wide ? std::max(Index{2}, gpu.delay) : gpu.delay;
+    constexpr Index budget = gpu.padding == Padding::wide ? std::max(Index{2}, gpu.delay) : gpu.delay;
     const Index guard = lanes * budget;
     Index gap = guard;
-    if constexpr (gpu.padding == WarpPlan::active)
+    if constexpr (gpu.padding == Padding::active)
         gap = work.strips.first ? drain(longest, width, lanes, gpu.delay) : 1;
     Size bytes = table + guard, tall = 0;
     for (const Word& word : words) {
         bytes += Size{gap} + word.length;
         tall += word.length > lanes * width;
     }
-    const Index blocks = work.columns.count() + work.strips.count(Band::strip);
+    const Index blocks = work.columns.count() + work.strips.count(Band::Unit::strip);
     // Keep the original seam indices unless the partner owns every multi-panel pair.
     const Size storage = bytes + (work.columns.first < tall ? pairs(tall) * longest : 0);
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
@@ -1263,7 +1279,7 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
 
     // Reverse the short triangle, not the caller's indices. For input-ordered
     // strips the pattern now fixes the output row; text lanes walk along it.
-    if (gpu.order == WarpPlan::reverse || (gpu.order == WarpPlan::short_only && !work.strips.first))
+    if (gpu.order == Order::reverse || (gpu.order == Order::short_only && !work.strips.first))
         std::ranges::reverse(work.strips.slice(words));
     // Rebase the disposable records in place.
     Byte* pos = std::fill_n(packed.data() + table, guard, Byte{});
@@ -1307,8 +1323,7 @@ bool solve(char** input, Triangle result, auto schedule) {
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
     // Ordering short words also changes the locality of their output stores.
     // Preserve their order here, not necessarily through run peeling or packing.
-    constexpr Sort sort = cpu ? packs::plan.sort : gpu.order == WarpPlan::length ? Sort::all
-                           : gpu.order == WarpPlan::reverse ? Sort::prefix : Sort::mixed;
+    constexpr Sort sort = cpu ? packs::plan.sort : gpu.sort();
     if (sort == Sort::all || columns) {
         auto by_length = ranked;
         if constexpr (sort == Sort::prefix)

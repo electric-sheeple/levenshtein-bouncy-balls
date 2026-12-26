@@ -24,10 +24,10 @@ static PairRow reference(Band b, Index rank) {
 static void check_rank(Index covered, Index first, Index n, Index rank) {
     const Band columns{covered, first}, strips{first, n};
     const Index c = pairs(first) - pairs(covered), x = n - first;
-    const Index jobs = columns.count() + strips.count(Band::strip);
+    const Index jobs = columns.count() + strips.count(Band::Unit::strip);
     assert(c == columns.count() && jobs == c + (first + 1) * x - (x != 0));
     if (rank >= jobs) return;
-    const auto arc = rank < c ? columns.at(rank) : strips.at(rank - c, Band::strip);
+    const auto arc = rank < c ? columns.at(rank) : strips.at(rank - c, Band::Unit::strip);
     if (rank < c) {
         const auto old = reference(columns, rank);
         assert(old.owner == arc.owner && old.first == arc.first && old.count == arc.count && arc.owner < first);
@@ -43,7 +43,7 @@ static void ranks() {
         for (Index a = 0; a <= n; ++a)
             for (Index c = 0; c <= a; ++c) {
                 const Band columns{c, a}, strips{a, n};
-                const auto jobs = columns.count() + strips.count(Band::strip);
+                const auto jobs = columns.count() + strips.count(Band::Unit::strip);
                 for (Index r = 0; r <= jobs; ++r) check_rank(c, a, n, r);
             }
 
@@ -51,7 +51,7 @@ static void ranks() {
     for (Index i = 0; i < 100000; ++i) {
         const Index n = i < 10000 ? 65536 : gen() % 65537u, a = gen() % (n + 1), c = gen() % (a + 1);
         const Band columns{c, a}, strips{a, n};
-        const auto t = columns.count(), s = strips.count(Band::strip), w = strips.width();
+        const auto t = columns.count(), s = strips.count(Band::Unit::strip), w = strips.width();
         for (auto r : {0u, t - 1, t, t + w - 2, t + w - 1, t + s - 1, t + s, Index(gen() % (t + s + 1))})
             check_rank(c, a, n, r);
     }
