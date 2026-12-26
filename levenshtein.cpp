@@ -250,32 +250,23 @@ struct MatchRows {
 
     ALPAKA_FN_HOST_ACC auto pitch() const { return blocks * width; }
     ALPAKA_FN_HOST_ACC Block* at(Length block, Index slot) const { return base + block * width + slot; }
-    MatchRows shifted(Size offset) const { return {base + offset, blocks, width}; }
-
-    // Fill a fresh row or panel after erasing its static extent. This lets
-    // CPU stripes share the builder instead of inlining it at every height.
-    // Runtime columns call build directly on a cache miss.
-    ALPAKA_FN_ACC MatchRows filled(Acc auto const& acc, Index count, auto patterns, Alphabet used,
-                                   Length start = 0) const {
-        build(acc, count, patterns, used, start);
-        return *this;
-    }
+    ALPAKA_FN_HOST_ACC MatchRows shifted(Size offset) const { return {base + offset, blocks, width}; }
 
     // Clear by bank, then distribute (pattern, block) pairs. A worker
     // scans its own blocks in order; one warp can split a column by block.
-    ALPAKA_FN_ACC ALPAKA_FN_INLINE void build(Acc auto const& acc, Index count, auto patterns,
-                                              Alphabet used, Length start = 0) const {
+    ALPAKA_FN_ACC MatchRows filled(Acc auto const& acc, Index count, auto patterns,
+                                   Alphabet used, Length start = 0) const {
         constexpr unsigned bits = std::numeric_limits<Block>::digits;
         constexpr Index step = lanes_of<ALPAKA_TYPEOF(acc)>;
         const Index lane = warp::getLaneIdx(acc);
         const auto stride = pitch(); // Keep the pitch invariant across writes to the table.
         const auto [lo, hi] = split ? Alphabet{0, symbols - 1} : used;
-        const bool flat = !split && blocks == 1;
+        const bool guarded = host && !split && blocks == 1;
         const bool compare = !split && step == 1 && cpu_width >= 8 && blocks > 1 && hi - lo < 64;
         // NUL cannot occur in a word: use row zero for the live segments.
         for (auto i = lo * stride + lane; i < (hi + 1) * stride; i += step)
             base[i] = Block{};
-        if (flat && !lane) std::fill_n(base, stride, Block{});
+        if (guarded) std::fill_n(base, stride, Block{});
         if constexpr (!split && step > 1) onAcc::syncBlockThreads(acc);
         // A split column assigns each lane the same bank it just cleared.
         // Otherwise one worker builds every block of its pattern.
@@ -284,8 +275,8 @@ struct MatchRows {
         for (auto index : distribute(acc, count * shards)) {
             const Index i = Work::group(index.x());
             const Word& p = patterns[i];
-            const Segment segment = p.segment(i, flat);
-            if (flat && p.length) base[segment.slot] |= segment.mask<Block>(p.length);
+            const Segment segment = p.segment(i, guarded);
+            if (guarded && p.length) base[segment.slot] |= segment.mask<Block>(p.length);
             for (Length h = Work::item(index.x()); h < blocks; h += shards) {
                 Block* row = at(h, segment.slot);
                 const Cut rows = Cut::at(p.length - start, h * bits);
@@ -308,6 +299,7 @@ struct MatchRows {
             }
         }
         if constexpr (!split && step > 1) onAcc::syncBlockThreads(acc);
+        return *this;
     }
 
     ALPAKA_FN_HOST_ACC Block get(Byte c, Length block, Index slot) const {
@@ -512,8 +504,8 @@ struct Fragment {
     std::array<const Byte*, 2> text;
     Binding binding{};
 
-    ALPAKA_FN_HOST_ACC Fragment section(Length j, Length n) const {
-        return {table, n, {text[0] + j, text[1] ? text[1] + j : nullptr}, binding};
+    ALPAKA_FN_HOST_ACC Fragment section(Length j, Length n, Size block = 0) const {
+        return {table.shifted(block * table.width), n, {text[0] + j, text[1] ? text[1] + j : nullptr}, binding};
     }
 };
 
@@ -538,6 +530,8 @@ template<class V, Placement shape, Schedule pace>
 struct Stripe {
     static_assert(shape.streams && shape.local_stages && shape.workers);
     static constexpr bool packed = shape.slots != 0, local = shape.workers == 1;
+    // A broadcast row has a single pattern, entirely above the diagonal.
+    static constexpr bool guarded = packed && host;
     static constexpr Index stages = shape.workers * shape.local_stages;
     static constexpr Index owners = packed ? shape.slots : V::width() / (shape.streams * shape.local_stages);
     static constexpr Size blocks = packed ? shape.streams * owners / V::width() : shape.blocks;
@@ -695,7 +689,7 @@ struct Stripe {
                 // slots. A vertical stack instead advances the block address.
                 const Index base = packed ? Local::at(i, 0) : lane;
                 V live = ~V{};
-                if constexpr (packed) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
+                if constexpr (guarded) live.copyFrom(table.at(0, Position::decode(base).slot()), AutoAligned{});
                 for (Size k = 0; k < pace.bytes; ++k) {
                     const V match = map(base, [&](Position pos) ALPAKA_LAMBDA_INLINE {
                         const auto j = static_cast<std::ptrdiff_t>(t + k) - lag(pos.stage);
@@ -723,7 +717,7 @@ struct Stripe {
     // range. Each worker scores only the stages it holds.
     ALPAKA_FN_HOST_ACC ALPAKA_FN_INLINE long score(const Word& p, Index ordinal, Index stream,
                                                   Binding binding = {}) const {
-        const Segment segment = p.segment(ordinal, packed);
+        const Segment segment = p.segment(ordinal, guarded);
         Position pos{stream, Position::decode(binding.lane).stage, segment.slot};
         long sum = 0;
         for (Index stage = 0; stage < shape.local_stages; ++stage, ++pos.stage) {
@@ -804,7 +798,7 @@ struct Stripe {
             const Word& text = batch[t];
             for (Index i = 0; i < count; ++i) {
                 const Word& p = patterns[pattern(t, i)];
-                if (packed && &p <= &text) continue;
+                if (guarded && &p <= &text) continue;
                 result.put(text, p, text.length + score(p, i, t));
             }
         }
@@ -919,10 +913,10 @@ struct Tile {
     Size slots = std::min<Size>(lanes, patterns.group.size() - patterns.first);
     Size height = slots ? blocks(patterns.bounds(slots).front().length) : 0;
 
-    static Alphabet alphabet(Window words, Size count) {
+    static Alphabet alphabet(Words words) {
         Byte lo = 255, hi = 0;
-        for (Size i = 0; i < count; ++i)
-            for (Byte c : words[i].bytes()) {
+        for (const Word& word : words)
+            for (Byte c : word.bytes()) {
                 lo = std::min(lo, c);
                 hi = std::max(hi, c);
             }
@@ -941,7 +935,7 @@ struct Tile {
         const bool keep = cache && !half_pack && staged(height) && group.size() >= lanes;
         const bool hit = keep && cache->data() == group.data() && cache->size() == group.size();
         if (cache) *cache = keep ? group : Words{};
-        const Alphabet used = keep ? Alphabet{1, 255} : alphabet({texts}, texts.size());
+        const Alphabet used = keep ? Alphabet{1, 255} : alphabet(texts);
 
         if (height == 1)
             return specialize<1, flat_packs>(divCeil(slots, Size{lanes}), [&]<Size N> {
@@ -958,14 +952,14 @@ struct Tile {
         // Two adjacent texts need only one extra column.
         const Size width = keep ? group.size() + lanes - 1 : half_pack ? lanes / 2 + 1 : lanes;
         const Masks layout = Masks::scratch(acc, Vec{keep ? blocks(group.front().length) : height, width});
-        if (!hit) layout.build(acc, keep ? width : slots + half_pack, keep ? Window{group} : patterns, used);
+        if (!hit) layout.filled(acc, keep ? width : slots + half_pack, keep ? Window{group} : patterns, used);
         const Masks table = layout.shifted(keep ? patterns.first : 0);
         if constexpr (can_split)
             if (half_pack) return columns<1, true>({texts}, table, result);
 
         // For disjoint alphabets substitution plus length change is optimal.
         const bool test = cpu_width == 2 && staged(height) && texts.size() > 1;
-        const Alphabet present = test ? alphabet(patterns, slots) : Alphabet{};
+        const Alphabet present = test ? alphabet(patterns.bounds(slots)) : Alphabet{};
         for (const Word& text : texts)
             if (test && std::ranges::none_of(text.bytes(), present)) {
                 for (Index i = 0; i < slots; ++i) result.retain(patterns[i], text);
@@ -1018,9 +1012,7 @@ struct Tile {
             specialize<low, high>(live.size(), [&]<Size Rows>() __attribute__((noinline)) {
                 Columns<Rows, Dual, Steps> part;
                 std::copy_n(state.data() + begin, Rows, part.state.begin());
-                auto section = input.section(bytes.first, length);
-                section.table = table.shifted(begin * table.width);
-                part.sweep(section);
+                part.sweep(input.section(bytes.first, length, begin));
                 std::copy_n(part.state.begin(), Rows, state.data() + begin);
             });
         });
@@ -1265,6 +1257,9 @@ bool solve(char** input, Triangle result, auto schedule) {
     static const Index lanes = device.getDeviceProperties().warpSize;
     std::vector<Word> words;
     words.reserve(result.count);
+    // Count only columns that survive the CPU run partition.
+    const auto tall = [](const Word& w) { return w.length > bits; };
+    Index columns = 0;
     for (Index i = 0; i < result.count; ++i) {
         const auto* p = reinterpret_cast<const Byte*>(input[i]);
         const Size n = std::strlen(input[i]);
@@ -1273,24 +1268,23 @@ bool solve(char** input, Triangle result, auto schedule) {
             if (n > std::numeric_limits<Index>::max() - lanes * warps::width) return false;
         const bool uniform = n < 2 || std::memcmp(p, p + 1, n - 1) == 0;
         words.push_back({p, static_cast<Length>(n), static_cast<std::uint16_t>(i), uniform});
+        columns += tall(words.back()) && !(cpu && uniform);
     }
     // CPU tiles settle runs separately. On the GPU, include runs in the
     // same split so all multi-panel words stay in one contiguous prefix.
     std::span<Word> ranked{words};
     if constexpr (cpu) ranked = std::ranges::partition(ranked, [](const Word& w) { return w.uniform; });
-    const auto tall = [](const Word& w) { return w.length > bits; };
     // Ordering short words also changes the locality of their output stores.
     // Preserve their order here, not necessarily through run peeling or packing.
     constexpr Sort sort = cpu ? packs::plan.sort : gpu.order == WarpPlan::length ? Sort::all
                            : gpu.order == WarpPlan::reverse ? Sort::prefix : Sort::mixed;
-    if (sort == Sort::all || std::ranges::any_of(ranked, tall)) {
+    if (sort == Sort::all || columns) {
         auto by_length = ranked;
         if constexpr (sort == Sort::prefix)
             by_length = {ranked.begin(), std::ranges::stable_partition(ranked, tall).begin()};
         std::ranges::sort(by_length, std::greater{}, &Word::length);
     }
-    const auto first = std::ranges::partition_point(ranked, tall);
-    const auto work = PairDomain::split({0, static_cast<Index>(ranked.size())}, first - ranked.begin());
+    const auto work = PairDomain::split({0, static_cast<Index>(ranked.size())}, columns);
     // A block is exactly one warp (one thread on the CPU).
     auto launch = [&](auto blocks, auto jobs, long* mapped = nullptr) {
         const Triangle target{result.count, mapped ? mapped : result.distances};
