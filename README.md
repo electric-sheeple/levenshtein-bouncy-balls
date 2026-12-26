@@ -28,12 +28,12 @@ A short row builds its masks once for all its texts; a staged stripe rebuilds
 them once per panel. Both use an alpaka `CVec` for the fixed extent.
 CPU columns can also use a runtime `Vec` and reuse a whole group's masks
 across overlapping windows. Only buffer capacity survives a call.
-`MatchRows::build` and byte counting use the same strided alpaka index map:
+`MatchRows::filled` and byte counting use the same strided alpaka index map:
 a CPU worker takes the whole range, while a warp divides it among its lanes.
-For long words, `PairRow` maps a pair number to a word and its next partners
-around a circle. The CPU groups at most `2 × pack width + 1` words of similar
-height and takes a whole row in one pack. The GPU uses one circle for all long
-words and takes one pair per warp, without uploading a list of pairs.
+For long words, `Band::row` gives each word its next partners around a circle.
+The CPU groups at most `2 × pack width + 1` words of similar height and takes
+a whole row in one pack. The GPU uses one circle for all long words and
+decodes one pair per warp with `Band::at`, without uploading a list of pairs.
 For patterns of at most 64 bytes, the same `short_row` loop can advance several
 patterns per CPU worker or several texts per warp. The CPU also uses this loop
 for short × long pairs; the GPU keeps those pairs on its cooperative wavefront.
