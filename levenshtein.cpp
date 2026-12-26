@@ -416,14 +416,21 @@ struct Band {
     Index first, end;
 
     ALPAKA_FN_HOST_ACC constexpr Index width() const { return end - first; }
-    ALPAKA_FN_HOST_ACC constexpr Index count() const { return pairs(end) - pairs(first); }
     auto slice(std::span<Word> words) const { return words.subspan(first, width()); }
 
-    // T(A+B) minus T(A) = T(B) plus A × B. A CPU group takes whole
-    // rows of a local triangle (first == 0); a warp takes just one pair.
-    ALPAKA_FN_HOST_ACC PairRow at(Index rank) const {
-        const Index triangle = pairs(width());
-        if (rank >= triangle) return PairRow::rectangle(width(), rank - triangle, 0, first);
+    // T(A+B) minus T(A) = T(B) plus A × B. Only the local triangle
+    // changes granularity: one pair per job, or one strip per later word.
+    enum Unit { pair, strip };
+    ALPAKA_FN_HOST_ACC constexpr Index diagonal(Unit unit) const {
+        return unit == pair ? pairs(width()) : width() - (width() != 0);
+    }
+    ALPAKA_FN_HOST_ACC constexpr Index count(Unit unit = pair) const {
+        return diagonal(unit) + first * width();
+    }
+    ALPAKA_FN_HOST_ACC PairRow at(Index rank, Unit unit = pair) const {
+        const Index local = diagonal(unit);
+        if (rank >= local) return PairRow::rectangle(width(), rank - local, 0, first);
+        if (unit == strip) return {first + rank + 1, first, rank + 1};
         auto arc = PairRow::diagonal(width(), rank);
         arc.owner += first;
         arc.first += first;
@@ -1183,19 +1190,13 @@ struct Jobs {
         using Wave = Stripe<Simd<Bits, 1>, Placement{.workers = lanes},
                             Schedule{.delay = gpu.delay, .unroll = gpu.wave_unroll, .tail = gpu.tail_unroll}>;
         const Band columns{covered, strips.first};
-        PairRow arc;
-        if (rank < columns.count()) arc = columns.at(rank);
-        else {
-            // Prepend one row of short strips to the long × short rectangle.
-            // Skip its first cell: the first short word has no earlier short text.
-            arc = PairRow::rectangle(strips.width(), rank - columns.count() + 1, 0, strips.first);
-            if (!arc.owner) {
-                const Strip strip = Strip::before(words + strips.first, {words + arc.first, 1});
-                const bool pair = gpu.pairing == WarpPlan::equal_stride ||
-                                  (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
-                return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
-            }
-            --arc.owner;
+        const Index split = columns.count();
+        const auto arc = rank < split ? columns.at(rank) : strips.at(rank - split, Band::strip);
+        if (arc.owner >= strips.first) {
+            const Strip strip = Strip::before(words + arc.first, {words + arc.owner, 1});
+            const bool pair = gpu.pairing == WarpPlan::equal_stride ||
+                              (gpu.pairing == WarpPlan::mixed_only && strips.first != 0);
+            return short_row<Simd<Wide, 1>, 1>(acc, result, strip, {}, pair);
         }
         const Index a = std::min(arc.owner, arc.first), b = std::max(arc.owner, arc.first);
         const bool keep = words[a].length <= Wave::capacity;
@@ -1230,8 +1231,7 @@ void schedule(auto& queue, std::span<Word> words, PairDomain work, Index lanes, 
         bytes += Size{gap} + word.length;
         tall += word.length > lanes * width;
     }
-    const Index shorts = work.strips.width();
-    const Index blocks = work.columns.count() + (work.strips.first + 1) * shorts - (shorts != 0);
+    const Index blocks = work.columns.count() + work.strips.count(Band::strip);
     // Keep the original seam indices unless the partner owns every multi-panel pair.
     const Size storage = bytes + (work.columns.first < tall ? pairs(tall) * longest : 0);
     auto& packed = persistent(bytes, [&](Size n) { return onHost::allocMapped<Byte>(queue, n); });
